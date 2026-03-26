@@ -92,9 +92,15 @@ jobs:
 
       - name: Install LLVM 18 (Windows, full)
         if: matrix.variant == 'full' && runner.os == 'Windows'
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: "18"
+          directory: C:\LLVM18
+
+      - name: Set LLVM prefix (Windows, full)
+        if: matrix.variant == 'full' && runner.os == 'Windows'
         run: |
-          choco install llvm --version=18.1.8 -y
-          echo "LLVM_SYS_180_PREFIX=C:\Program Files\LLVM" >> $env:GITHUB_ENV
+          echo "LLVM_SYS_180_PREFIX=C:\LLVM18" >> $env:GITHUB_ENV
           echo "LLVM_SYS_180_PREFER_STATIC=1" >> $env:GITHUB_ENV
 
       # ── Build ─────────────────────────────────────────────────────────────

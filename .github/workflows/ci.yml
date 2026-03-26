@@ -86,13 +86,14 @@ jobs:
 
       - name: Install LLVM 18 (Windows)
         if: runner.os == 'Windows'
-        run: |
-          # Download and install LLVM 18 directly from GitHub releases
-          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/LLVM-18.1.8-win64.exe"
-          $installer = "$env:TEMP\LLVM-18.1.8-win64.exe"
-          Invoke-WebRequest -Uri $url -OutFile $installer
-          Start-Process -FilePath $installer -ArgumentList "/S", "/D=C:\LLVM18" -Wait
-          echo "LLVM_SYS_180_PREFIX=C:\LLVM18" >> $env:GITHUB_ENV
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: "18"
+          directory: C:\LLVM18
+
+      - name: Set LLVM prefix (Windows)
+        if: runner.os == 'Windows'
+        run: echo "LLVM_SYS_180_PREFIX=C:\LLVM18" >> $env:GITHUB_ENV
 
       # ── Set runtime library path so compiled test binaries can find libLLVM ──
       - name: Set LLVM library path (Ubuntu)
