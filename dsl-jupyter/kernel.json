@@ -1,0 +1,9 @@
+{
+  "argv": ["dsl-jupyter", "--connection-file", "{connection_file}"],
+  "display_name": "DSL-Lang",
+  "language": "dsl",
+  "interrupt_mode": "signal",
+  "metadata": {
+    "debugger": false
+  }
+}

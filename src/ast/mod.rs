@@ -1,0 +1,340 @@
+use crate::lexer::Span;
+
+#[allow(dead_code)]
+pub type NodeId = usize;
+
+/// Annotations placed before declarations: `@gpu`, `@simd`, `@simd(width=8)`
+#[derive(Debug, Clone, PartialEq)]
+pub enum Annotation {
+    Gpu,                              // @gpu  — mark function as GPU kernel
+    Simd,                             // @simd — hint: vectorize this function's loops
+    SimdWidth(u64),                   // @simd(width=N) — explicit SIMD width hint
+    Unknown(String),                  // @anything_else — preserved, ignored
+}
+
+/// Top-level program: a list of items (functions, structs, etc.) and statements
+#[derive(Debug, Clone)]
+pub struct Program {
+    pub items: Vec<Item>,
+}
+
+/// Top-level items
+#[derive(Debug, Clone)]
+pub enum Item {
+    Function(FnDecl),
+    Struct(StructDecl),
+    Enum(EnumDecl),
+    Trait(TraitDecl),
+    Impl(ImplBlock),
+    Import { path: String, #[allow(dead_code)] span: Span },
+    Statement(Stmt),
+}
+
+// ─── Declarations ───────────────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+pub struct FnDecl {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub return_type: Option<TypeAnnotation>,
+    pub body: Block,
+    pub annotations: Vec<Annotation>,
+    /// Doc comment lines from `## ...` immediately before this declaration
+    pub doc_comment: Vec<String>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct Param {
+    pub name: String,
+    pub ty: Option<TypeAnnotation>,
+    #[allow(dead_code)]
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct StructDecl {
+    pub name: String,
+    pub fields: Vec<StructField>,
+    pub doc_comment: Vec<String>,
+    #[allow(dead_code)]
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct StructField {
+    pub name: String,
+    pub ty: TypeAnnotation,
+    #[allow(dead_code)]
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumDecl {
+    pub name: String,
+    pub variants: Vec<EnumVariant>,
+    pub doc_comment: Vec<String>,
+    #[allow(dead_code)]
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumVariant {
+    pub name: String,
+    pub fields: Vec<TypeAnnotation>,
+    #[allow(dead_code)]
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct TraitDecl {
+    pub name: String,
+    #[allow(dead_code)]
+    pub methods: Vec<FnDecl>,
+    #[allow(dead_code)]
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImplBlock {
+    pub target: String,
+    #[allow(dead_code)]
+    pub trait_name: Option<String>,
+    pub methods: Vec<FnDecl>,
+    #[allow(dead_code)]
+    pub span: Span,
+}
+
+// ─── Types ──────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub enum TypeAnnotation {
+    Named(String),                          // e.g., `int`, `float`, `String`
+    Array(Box<TypeAnnotation>),             // e.g., `[int]`
+    Tensor(Box<TypeAnnotation>, Vec<Expr>), // e.g., `tensor[float, 3, 4]`
+    Function(Vec<TypeAnnotation>, Box<TypeAnnotation>), // e.g., `(int, int) -> int`
+    Generic(String, Vec<TypeAnnotation>),   // e.g., `Option[int]`
+}
+
+// ─── Statements ─────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+pub struct Block {
+    pub stmts: Vec<Stmt>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub enum Stmt {
+    Let {
+        name: String,
+        mutable: bool,
+        ty: Option<TypeAnnotation>,
+        value: Expr,
+        span: Span,
+    },
+    Expr(Expr),
+    Return {
+        value: Option<Expr>,
+        span: Span,
+    },
+    While {
+        condition: Expr,
+        body: Block,
+        span: Span,
+    },
+    For {
+        var: String,
+        iter: Expr,
+        body: Block,
+        span: Span,
+    },
+    Break(Span),
+    Continue(Span),
+}
+
+// ─── Expressions ────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+pub enum Expr {
+    // Literals
+    IntLiteral(i64, Span),
+    FloatLiteral(f64, Span),
+    StringLiteral(String, Span),
+    BoolLiteral(bool, Span),
+
+    // Identifiers
+    Ident(String, Span),
+
+    // Enum variant: EnumName::Variant or EnumName::Variant(args)
+    EnumVariant {
+        enum_name: String,
+        variant: String,
+        args: Vec<Expr>,
+        span: Span,
+    },
+
+    // Compound
+    Array(Vec<Expr>, Span),
+
+    // Operations
+    Binary {
+        op: BinOp,
+        left: Box<Expr>,
+        right: Box<Expr>,
+        span: Span,
+    },
+    Unary {
+        op: UnaryOp,
+        operand: Box<Expr>,
+        span: Span,
+    },
+
+    // Control flow as expressions
+    If {
+        condition: Box<Expr>,
+        then_block: Block,
+        else_block: Option<Block>,
+        span: Span,
+    },
+    Match {
+        expr: Box<Expr>,
+        arms: Vec<MatchArm>,
+        span: Span,
+    },
+
+    // Functions
+    Call {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+        span: Span,
+    },
+    Lambda {
+        params: Vec<Param>,
+        body: Box<Expr>,
+        span: Span,
+    },
+
+    // OOP
+    FieldAccess {
+        object: Box<Expr>,
+        field: String,
+        span: Span,
+    },
+    MethodCall {
+        object: Box<Expr>,
+        method: String,
+        args: Vec<Expr>,
+        span: Span,
+    },
+
+    // Indexing
+    Index {
+        object: Box<Expr>,
+        index: Box<Expr>,
+        span: Span,
+    },
+
+    // Tensor slicing: t[start:stop:step, ...]
+    // Each axis gets one IndexArg: either an integer index or a slice range.
+    TensorIndex {
+        object: Box<Expr>,
+        /// One entry per axis (comma-separated inside []).
+        /// Single-element list with IndexArg::Index means ordinary integer indexing.
+        axes: Vec<IndexArg>,
+        span: Span,
+    },
+
+    // Pipeline operator: expr |> fn
+    Pipeline {
+        left: Box<Expr>,
+        right: Box<Expr>,
+        span: Span,
+    },
+
+    // Assignment
+    Assign {
+        target: Box<Expr>,
+        value: Box<Expr>,
+        span: Span,
+    },
+
+    // Struct literal
+    StructLiteral {
+        name: String,
+        fields: Vec<(String, Expr)>,
+        span: Span,
+    },
+
+    // Block expression
+    Block(Block),
+
+    // Automatic differentiation: grad(f, x) -> gradient of f at x
+    Grad {
+        func: Box<Expr>,
+        point: Box<Expr>,
+        span: Span,
+    },
+}
+
+/// One axis specifier inside `t[...]`: either an integer index or a slice range.
+#[derive(Debug, Clone)]
+pub enum IndexArg {
+    /// Integer index: `t[2]` or one dimension of `t[2, 1:3]`
+    Index(Expr),
+    /// Slice range: `start:stop` or `start:stop:step` (any part optional)
+    /// `t[:]`      → Slice { start: None, stop: None, step: None }
+    /// `t[1:4]`    → Slice { start: Some(1), stop: Some(4), step: None }
+    /// `t[::2]`    → Slice { start: None, stop: None, step: Some(2) }
+    Slice {
+        start: Option<Box<Expr>>,
+        stop:  Option<Box<Expr>>,
+        step:  Option<Box<Expr>>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Eq,
+    Neq,
+    Lt,
+    Lte,
+    Gt,
+    Gte,
+    And,
+    Or,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum UnaryOp {
+    Neg,
+    Not,
+}
+
+#[derive(Debug, Clone)]
+pub struct MatchArm {
+    pub pattern: Pattern,
+    pub body: Expr,
+    #[allow(dead_code)]
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub enum Pattern {
+    Wildcard(Span),
+    Literal(Expr),
+    Ident(String, Span),
+    Constructor {
+        name: String,
+        fields: Vec<Pattern>,
+        span: Span,
+    },
+}

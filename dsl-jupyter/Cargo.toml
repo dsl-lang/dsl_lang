@@ -1,0 +1,30 @@
+[package]
+name = "dsl-jupyter"
+version = "0.1.0"
+edition = "2021"
+description = "Jupyter kernel for DSL-Lang"
+
+[[bin]]
+name = "dsl-jupyter"
+path = "src/main.rs"
+
+[dependencies]
+# DSL-Lang compiler/interpreter as a library dependency
+dsl-lang = { path = ".." }
+
+# Jupyter wire protocol
+zeromq = "0.4"
+bytes = "1"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }
+
+# Message serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# HMAC-SHA256 for Jupyter message signing
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+
+# UUID for message IDs
+uuid = { version = "1", features = ["v4"] }

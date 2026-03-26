@@ -1,0 +1,244 @@
+name: Release
+
+# Triggers on a version tag push: git tag v1.0.0 && git push --tags
+on:
+  push:
+    tags: ['v*.*.*']
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }} [${{ matrix.variant }}]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # ── Linux x86_64 ──────────────────────────────────────────────────
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            variant: base
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            variant: full
+
+          # ── Linux ARM64 (cross-compiled) ──────────────────────────────────
+          - runner: ubuntu-22.04
+            target: aarch64-unknown-linux-gnu
+            variant: base
+            cross: true
+
+          # ── macOS Apple Silicon ───────────────────────────────────────────
+          - runner: macos-14
+            target: aarch64-apple-darwin
+            variant: base
+          - runner: macos-14
+            target: aarch64-apple-darwin
+            variant: full
+
+          # ── macOS Intel ───────────────────────────────────────────────────
+          - runner: macos-13
+            target: x86_64-apple-darwin
+            variant: base
+          - runner: macos-13
+            target: x86_64-apple-darwin
+            variant: full
+
+          # ── Windows x86_64 ────────────────────────────────────────────────
+          - runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            variant: base
+          - runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            variant: full
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ matrix.target }}-${{ matrix.variant }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      # ── cross (Linux ARM64 only) ──────────────────────────────────────────
+      - name: Install cross
+        if: matrix.cross == true
+        run: cargo install cross --git https://github.com/cross-rs/cross
+
+      # ── LLVM 18 (full builds only) ────────────────────────────────────────
+      - name: Install LLVM 18 (Linux, full)
+        if: matrix.variant == 'full' && runner.os == 'Linux'
+        run: |
+          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 18
+          echo "LLVM_SYS_180_PREFIX=/usr/lib/llvm-18" >> $GITHUB_ENV
+          echo "LLVM_SYS_180_PREFER_STATIC=1" >> $GITHUB_ENV
+
+      - name: Install LLVM 18 (macOS, full)
+        if: matrix.variant == 'full' && runner.os == 'macOS'
+        run: |
+          brew install llvm@18
+          LLVM_PREFIX="$(brew --prefix llvm@18)"
+          echo "LLVM_SYS_180_PREFIX=${LLVM_PREFIX}" >> $GITHUB_ENV
+          echo "LIBRARY_PATH=${LLVM_PREFIX}/lib" >> $GITHUB_ENV
+          echo "LLVM_SYS_180_PREFER_STATIC=1" >> $GITHUB_ENV
+
+      - name: Install LLVM 18 (Windows, full)
+        if: matrix.variant == 'full' && runner.os == 'Windows'
+        run: |
+          choco install llvm --version=18.1.8 -y
+          echo "LLVM_SYS_180_PREFIX=C:\Program Files\LLVM" >> $env:GITHUB_ENV
+          echo "LLVM_SYS_180_PREFER_STATIC=1" >> $env:GITHUB_ENV
+
+      # ── Build ─────────────────────────────────────────────────────────────
+      - name: Build (base — no LLVM)
+        if: matrix.variant == 'base' && matrix.cross != true
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Build (base — cross, ARM64 Linux)
+        if: matrix.variant == 'base' && matrix.cross == true
+        run: cross build --release --target ${{ matrix.target }}
+
+      - name: Build (full — with LLVM)
+        if: matrix.variant == 'full'
+        run: cargo build --release --features llvm --target ${{ matrix.target }}
+
+      # ── Package (Unix) ────────────────────────────────────────────────────
+      - name: Package (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          SUFFIX=""
+          [ "${{ matrix.variant }}" = "full" ] && SUFFIX="-full"
+          DIR="dsl-lang${SUFFIX}-${VERSION}-${{ matrix.target }}"
+          mkdir -p "${DIR}/bin"
+          cp "target/${{ matrix.target }}/release/dsl-lang"   "${DIR}/bin/"
+          cp "target/${{ matrix.target }}/release/dsl-pkg"    "${DIR}/bin/" || true
+          cp "target/${{ matrix.target }}/release/dsl-jupyter" "${DIR}/bin/" || true
+          [ -f LICENSE-MIT ]   && cp LICENSE-MIT   "${DIR}/"
+          [ -f LICENSE-APACHE ] && cp LICENSE-APACHE "${DIR}/"
+          tar -czf "${DIR}.tar.gz" "${DIR}"
+          echo "ASSET=${DIR}.tar.gz" >> $GITHUB_ENV
+
+      # ── Build macOS .pkg (base only, one per arch) ────────────────────────
+      - name: Build macOS .pkg
+        if: runner.os == 'macOS' && matrix.variant == 'base'
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p pkg-root/usr/local/bin
+          cp "target/${{ matrix.target }}/release/dsl-lang" pkg-root/usr/local/bin/
+          cp "target/${{ matrix.target }}/release/dsl-pkg"  pkg-root/usr/local/bin/ || true
+          PKG_NAME="dsl-lang-${GITHUB_REF_NAME}-${{ matrix.target }}.pkg"
+          pkgbuild \
+            --root pkg-root \
+            --identifier io.dsllang.compiler \
+            --version "${VERSION}" \
+            --install-location / \
+            "${PKG_NAME}"
+          echo "PKG_ASSET=${PKG_NAME}" >> $GITHUB_ENV
+
+      # ── Package (Windows) ─────────────────────────────────────────────────
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $VERSION = $env:GITHUB_REF_NAME
+          $SUFFIX  = if ("${{ matrix.variant }}" -eq "full") { "-full" } else { "" }
+          $DIR     = "dsl-lang${SUFFIX}-${VERSION}-${{ matrix.target }}"
+          New-Item -ItemType Directory -Path "$DIR/bin" -Force | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/dsl-lang.exe" "$DIR/bin/"
+          Copy-Item "target/${{ matrix.target }}/release/dsl-pkg.exe"  "$DIR/bin/" -ErrorAction SilentlyContinue
+          Compress-Archive -Path $DIR -DestinationPath "${DIR}.zip"
+          echo "ASSET=${DIR}.zip" | Out-File -Append $env:GITHUB_ENV
+
+      # ── Build Windows NSIS installer (base only) ──────────────────────────
+      - name: Build Windows NSIS installer
+        if: runner.os == 'Windows' && matrix.variant == 'base'
+        shell: pwsh
+        run: |
+          choco install nsis -y
+          $VERSION = $env:GITHUB_REF_NAME.TrimStart('v')
+          Copy-Item "target/${{ matrix.target }}/release/dsl-lang.exe" installer/windows/
+          Copy-Item "target/${{ matrix.target }}/release/dsl-pkg.exe"  installer/windows/ -ErrorAction SilentlyContinue
+          # Inject version into NSIS script and build
+          (Get-Content installer/windows/setup.nsi) -replace 'VERSION_PLACEHOLDER', $VERSION |
+            Set-Content installer/windows/setup_versioned.nsi
+          makensis installer/windows/setup_versioned.nsi
+          $NSIS_OUT = "dsl-lang-v${VERSION}-windows-x64-setup.exe"
+          Move-Item "installer/windows/dsl-lang-setup.exe" $NSIS_OUT
+          echo "NSIS_ASSET=${NSIS_OUT}" | Out-File -Append $env:GITHUB_ENV
+
+      # ── Upload artifacts ──────────────────────────────────────────────────
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ASSET }}
+          path: ${{ env.ASSET }}
+
+      - name: Upload macOS .pkg
+        if: runner.os == 'macOS' && matrix.variant == 'base'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PKG_ASSET }}
+          path: ${{ env.PKG_ASSET }}
+
+      - name: Upload Windows installer
+        if: runner.os == 'Windows' && matrix.variant == 'base'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NSIS_ASSET }}
+          path: ${{ env.NSIS_ASSET }}
+
+  # ── Create GitHub Release with all artifacts ─────────────────────────────
+  release:
+    name: Create GitHub Release
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: |
+          cd artifacts
+          sha256sum * > checksums.txt
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/**
+          generate_release_notes: true
+          body: |
+            ## Installation
+
+            **Quickest (macOS/Linux):**
+            ```bash
+            curl -fsSL https://raw.githubusercontent.com/YOUR_ORG/dsl-lang/main/install/install.sh | sh
+            ```
+
+            **Windows:** Download the `*-windows-x64-setup.exe` installer below.
+
+            **Package managers:**
+            - macOS: `brew tap YOUR_ORG/tap && brew install dsl-lang`
+            - Windows: `winget install DSLLang.DSLLang`
+            - Ubuntu/Debian: download the `.tar.gz` and copy to `/usr/local/bin`
+
+            **Variants:**
+            - `dsl-lang-*` — base build: REPL, interpreter, formatter, linter, LSP, package manager (no LLVM required)
+            - `dsl-lang-full-*` — full build: same + `--compile` and `--emit-ir` (LLVM 18 statically linked)
+
+            See `checksums.txt` for SHA256 hashes of all artifacts.

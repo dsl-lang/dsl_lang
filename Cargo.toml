@@ -1,0 +1,68 @@
+[workspace]
+members = [".", "dsl-pkg", "dsl-jupyter"]
+resolver = "2"
+
+[package]
+name = "dsl-lang"
+version = "1.0.0"
+edition = "2021"
+description = "A programming language for Data Science and Machine Learning"
+homepage = "https://github.com/YOUR_ORG/dsl-lang"
+repository = "https://github.com/YOUR_ORG/dsl-lang"
+license = "MIT OR Apache-2.0"
+keywords = ["language", "compiler", "data-science", "machine-learning", "llvm"]
+categories = ["compilers", "science"]
+
+[[bin]]
+name = "dsl-lang"
+path = "src/main.rs"
+
+[lib]
+name = "dsl_lang"
+path = "src/lib.rs"
+
+# ── Feature flags ────────────────────────────────────────────────────────────
+# Default (no features): REPL, interpreter, formatter, linter, LSP, pkg — no LLVM needed.
+# --features llvm: enables --compile and --emit-ir (requires LLVM 18 installed).
+[features]
+default = []
+llvm = ["dep:inkwell"]
+
+[dependencies]
+inkwell = { version = "0.5", features = ["llvm18-0"], optional = true }
+csv = "1"
+serde_json = "1"
+calamine = "0.24"
+tower-lsp = "0.20"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "io-std"] }
+
+[build-dependencies]
+cc = "1"
+
+# ── Linux .deb metadata (used by cargo-deb) ───────────────────────────────────
+[package.metadata.deb]
+name = "dsl-lang"
+maintainer = "DSL-Lang Project <hello@dsllang.io>"
+copyright = "2026 DSL-Lang Contributors"
+license-file = ["LICENSE-MIT", "4"]
+extended-description = "A fast, statically-typed programming language for Data Science and Machine Learning. Compiles to native code via LLVM."
+depends = "$auto"
+section = "devel"
+priority = "optional"
+assets = [
+  ["target/release/dsl-lang", "usr/bin/dsl-lang", "755"],
+  ["target/release/dsl-pkg",  "usr/bin/dsl-pkg",  "755"],
+]
+
+# ── Linux .rpm metadata (used by cargo-generate-rpm) ──────────────────────────
+[package.metadata.generate-rpm]
+assets = [
+  { source = "target/release/dsl-lang", dest = "/usr/bin/dsl-lang", mode = "0755" },
+  { source = "target/release/dsl-pkg",  dest = "/usr/bin/dsl-pkg",  mode = "0755" },
+]
+
+# ── Release profile: small, fast, stripped binaries ──────────────────────────
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

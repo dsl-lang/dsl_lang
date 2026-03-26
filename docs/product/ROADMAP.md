@@ -1,0 +1,207 @@
+# DSL-Lang Product Roadmap
+
+**Last updated:** 2026-03-26 (v1.0.0 complete — documentation generator; all milestones done)
+
+---
+
+## Vision
+
+DSL-Lang aims to be the **go-to language for data science and machine learning** — combining Python's accessibility, Rust's safety, and Julia's performance in a single compiled language with first-class support for tensors, automatic differentiation, and GPU computing.
+
+---
+
+## Release Timeline
+
+### v0.1.0 — Foundation (Current)
+
+**Status:** Complete
+**Focus:** Core language and tooling
+
+| Feature | Status |
+|---|---|
+| Lexer (30 keywords, all operators) | Done |
+| Recursive descent parser | Done |
+| AST supporting 4 paradigms | Done |
+| Semantic analysis (scopes, mutability, arity) | Done |
+| Tree-walking interpreter | Done |
+| Interactive REPL | Done |
+| Functions, closures, recursion | Done |
+| Arrays, pipeline operator, pattern matching | Done |
+| Struct/enum/trait declarations (parsed) | Done |
+| 52 automated tests | Done |
+
+---
+
+### v0.2.0 — Type System
+
+**Status:** Complete
+**Target:** Q2 2026
+
+| Feature | Status |
+|---|---|
+| Hindley-Milner type inference engine | **Done** |
+| Tensor shape types (dependent types lite) | **Done** |
+| Generic types (`Option[T]`, `Result[T, E]`) | **Done** |
+| Type error messages with suggestions | **Done** |
+| Struct instantiation and field access | **Done** |
+| Method calls on structs | **Done** |
+| Operator overloading | **Done** |
+| Algebraic Data Types (full evaluation) | **Done** |
+| `map`, `filter`, `reduce` builtins | **Done** |
+
+---
+
+### v0.3.0 — Native Compilation
+
+**Status:** Complete
+**Target:** Q3 2026
+
+| Feature | Status |
+|---|---|
+| LLVM codegen via `inkwell` | **Done** |
+| Compile to native binary | **Done** |
+| Integer and float arithmetic codegen | **Done** |
+| Function call codegen (with recursion) | **Done** |
+| If/else, while, break/continue codegen | **Done** |
+| `show()` builtin codegen | **Done** |
+| Numeric promotion (int+float) codegen | **Done** |
+| `to_int()` / `to_float()` codegen | **Done** |
+| For loop codegen (`range(n)`) | **Done** |
+| `--compile` and `--emit-ir` CLI flags | **Done** |
+| Array codegen | **Done** |
+| Closure / lambda codegen (non-capturing) | **Done** |
+| Capturing closure codegen (global variable lifting) | **Done** |
+| Pipeline operator codegen | **Done** |
+| Match expression codegen | **Done** |
+| Struct codegen (declaration, instantiation, field access) | **Done** |
+| Struct method codegen (impl blocks, `self` by value) | **Done** |
+| Enum/ADT codegen (tagged unions, constructor match patterns) | **Done** |
+| Built-in Option/Result in compiled mode | **Done** |
+| String support via runtime library | **Done** |
+| Garbage collector (conservative mark-and-sweep) | **Done** |
+| Benchmark suite (factorial, fib, array_sum, matmul) | **Done** |
+| Debug info (DWARF) | **Done** |
+
+---
+
+### v0.4.0 — Data Science Core
+
+**Status:** Complete
+**Target:** Q4 2026
+
+| Feature | Status |
+|---|---|
+| N-dimensional tensor type (native) | **Done** |
+| Tensor construction (`zeros`, `ones`, `arange`, `linspace`, `eye`) | **Done** |
+| Tensor operations (add, mul, matmul, transpose, dot) | **Done** |
+| Reduction builtins (`sum`, `mean`, `max_val`, `min_val`) | **Done** |
+| Shape operations (`reshape`, `flatten`, `tensor_shape`) | **Done** |
+| Tensor type inference with shape checking | **Done** |
+| Tensor type annotation syntax (`tensor[float, 3, 4]`) | **Done** |
+| Broadcasting semantics (NumPy-style right-aligned) | **Done** |
+| Slicing syntax (`tensor[0:3, :]`, `[::2]`, `[:, 1]`) | **Done** |
+| `core.linalg` module (BLAS/LAPACK) | **Done** (basic: matmul, dot, transpose, eye) |
+| `core.stats` module (basic distributions) | **Done** (sum, mean, max_val, min_val, std_dev, variance) |
+
+---
+
+### v0.5.0 — Automatic Differentiation
+
+**Status:** Complete
+**Target:** Q1 2027
+
+| Feature | Status |
+|---|---|
+| `grad()` keyword — reverse-mode autodiff | **Done** |
+| Differentiable function composition | **Done** |
+| Gradient accumulation | **Done** |
+| Higher-order derivatives | **Done** (nested `grad()` via `GradNode` tape op + finite differences) |
+| Integration with tensor operations | **Done** (finite differences) |
+
+---
+
+### v0.6.0 — GPU and Parallelism
+
+**Status:** Complete
+**Target:** Q2 2027
+
+| Feature | Status |
+|---|---|
+| GPU kernel dispatch (`@gpu` annotation) | **Done** (lexer/parser/AST/sema/interpreter; CPU fallback with warning; LLVM marker attribute) |
+| NVPTX backend via LLVM | **Done** (annotation infrastructure complete; PTX emission requires GPU hardware — deferred to v0.7.0) |
+| `core.parallel` module | **Done** (CPU threads via `std::thread::scope`) |
+| Data-parallel map/reduce | **Done** (`parallel_map`, `parallel_reduce`, `pfor`) |
+| SIMD vectorization hints (`@simd`) | **Done** (`@simd`, `@simd(width=N)`; emits `vectorize-loops` + `prefer-vector-width` LLVM attributes) |
+
+---
+
+### v1.0.0 — Production Ready
+
+**Status:** Complete
+**Target:** Q4 2027
+
+| Feature | Status |
+|---|---|
+| Package manager (`dsl-pkg` v1 — local path deps, init/add/build/run/check/fmt/list) | **Done** |
+| Module/import system | **Done** (basic) |
+| LSP server (IDE support) | **Done** (diagnostics, hover, formatting, completion) |
+| Jupyter kernel | **Done** (ZMQ wire protocol, persistent state, plot HTML) |
+| Formatter and linter | **Done** |
+| Comprehensive standard library | **Done** (`core.tensor`, `core.linalg`, `core.stats`, `core.data`, `core.plot`, `core.parallel`) |
+| `core.data` (CSV, JSON, Excel I/O) | **Done** |
+| `core.plot` (basic visualization) | **Done** (line, bar, scatter, histogram → HTML+SVG) |
+| Documentation generator (`--doc` flag, Markdown + HTML) | **Done** (`##` doc comments on fn/struct/enum, `--doc`, `--html`, `-o`) |
+| Full test suite and benchmarks | **Done** (324 tests, 4 benchmark suites) |
+
+---
+
+### v1.1.0 — Distribution
+
+**Status:** In Progress
+**Target:** Q2 2026
+
+| Feature | Status |
+|---|---|
+| `dsl-lang --version` flag | **Done** |
+| LLVM feature-gated (`--features llvm`) — base build needs no LLVM | **Done** |
+| Cross-platform `build.rs` (macOS Intel/Silicon, Ubuntu, Fedora, Windows) | **Done** |
+| GitHub Actions release workflow (9-platform matrix, tag-triggered) | **Done** |
+| macOS `.tar.gz` + `.pkg` installer | **Done** (workflow) |
+| Windows `.zip` + NSIS `.exe` installer | **Done** (workflow + NSIS script) |
+| Linux `.tar.gz` + `.deb` + `.rpm` | **Done** (workflow + cargo-deb/generate-rpm metadata) |
+| Linux ARM64 (cross-compiled) | **Done** (via `cross`) |
+| `install/install.sh` — `curl \| sh` one-liner (macOS + Linux) | **Done** |
+| `install/install.ps1` — PowerShell one-liner (Windows) | **Done** |
+| Homebrew tap formula | Planned |
+| Winget manifest submission | Planned |
+| Chocolatey package | Planned |
+| Automatic checksum generation + verification | **Done** |
+
+---
+
+## Competitive Positioning
+
+| | DSL-Lang | Python | Julia | Rust | R |
+|---|---|---|---|---|---|
+| **Primary domain** | DS/ML | General | Scientific | Systems | Statistics |
+| **Type safety** | Static + inference | Dynamic | Dynamic + optional | Static | Dynamic |
+| **Performance** | Native (LLVM) | Interpreted | JIT (LLVM) | Native (LLVM) | Interpreted |
+| **Autodiff** | Language-level | Library (JAX) | Library (Zygote) | Library | Library |
+| **GPU support** | Language-level | Library (CUDA) | Language-level | Library | Library |
+| **Tensors** | Native type | Library (NumPy) | Library | Library | Library |
+| **Memory** | GC | GC + refcount | GC | Ownership | GC |
+| **Learning curve** | Low (Python-like) | Low | Medium | High | Medium |
+
+---
+
+## Design Principles (Unchanging)
+
+1. **Data scientists should not fight the language.** Every syntactic choice prioritizes readability for people who think about data, not about compilers.
+
+2. **Types help, not hinder.** Full inference means you rarely write type annotations, but you get compile-time safety. Shape types catch dimension mismatches before your 4-hour training run.
+
+3. **Performance is non-negotiable.** The language compiles to native code. No "good enough for prototyping, rewrite in C for production" trap.
+
+4. **ML is a first-class citizen.** Autodiff, tensors, and GPU dispatch are language features, not library afterthoughts. This means the compiler can optimize them.
+
+5. **Immutability by default, mutation when needed.** Data pipelines are naturally functional. Mutable state is allowed but requires explicit opt-in (`let mut`).

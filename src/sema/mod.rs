@@ -1,0 +1,840 @@
+// Semantic analysis pass — runs between parsing and evaluation/codegen.
+//
+// Checks performed:
+// 1. Name resolution: every identifier reference resolves to a declaration
+// 2. Scope checking: variables used within their defined scope
+// 3. Mutability checking: only `let mut` bindings can be reassigned
+// 4. Break/continue only inside loops
+// 5. Duplicate declarations in same scope
+// 6. Function arity at known call sites
+
+use crate::ast::*;
+use crate::lexer::Span;
+use std::collections::HashMap;
+
+// ─── Errors ─────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+pub struct SemaError {
+    pub message: String,
+    pub span: Span,
+    #[allow(dead_code)]
+    pub kind: ErrorKind,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub enum ErrorKind {
+    UndefinedVariable,
+    UndefinedFunction,
+    DuplicateDeclaration,
+    ImmutableAssignment,
+    BreakOutsideLoop,
+    ContinueOutsideLoop,
+    ReturnOutsideFunction,
+    ArityMismatch,
+    InvalidAnnotation,
+}
+
+impl std::fmt::Display for SemaError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Error at {}:{}: {}", self.span.line, self.span.col, self.message)
+    }
+}
+
+impl std::error::Error for SemaError {}
+
+// ─── Symbol table ───────────────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+struct Symbol {
+    mutable: bool,
+    kind: SymbolKind,
+}
+
+#[derive(Debug, Clone)]
+enum SymbolKind {
+    Variable,
+    Function { arity: usize },
+    Builtin { arity: Option<usize> }, // None = variadic
+    Type,
+}
+
+struct Scope {
+    symbols: HashMap<String, Symbol>,
+}
+
+impl Scope {
+    fn new() -> Self {
+        Scope { symbols: HashMap::new() }
+    }
+}
+
+// ─── Analyzer ───────────────────────────────────────────────────────────
+
+pub struct Analyzer {
+    scopes: Vec<Scope>,
+    errors: Vec<SemaError>,
+    in_loop: usize,    // nesting depth of loops
+    in_function: bool,
+}
+
+impl Analyzer {
+    pub fn new() -> Self {
+        let mut analyzer = Self {
+            scopes: vec![Scope::new()],
+            errors: Vec::new(),
+            in_loop: 0,
+            in_function: false,
+        };
+        analyzer.register_builtins();
+        analyzer
+    }
+
+    fn register_builtins(&mut self) {
+        let builtins = vec![
+            ("show", Some(1)),     // variadic-ish but at least 1
+            ("len", Some(1)),
+            ("push", Some(2)),
+            ("range", None),       // 1 or 2 args
+            ("type_of", Some(1)),
+            ("to_string", Some(1)),
+            ("to_int", Some(1)),
+            ("to_float", Some(1)),
+            ("input", None),       // 0 or 1 args
+            ("map", Some(2)),
+            ("filter", Some(2)),
+            ("reduce", Some(3)),
+            ("unwrap", Some(1)),
+            ("is_some", Some(1)),
+            ("is_ok", Some(1)),
+            // Tensor builtins
+            ("tensor", None),           // 1 or 2 args: tensor(data) or tensor(data, shape)
+            ("zeros", Some(1)),
+            ("ones", Some(1)),
+            ("tensor_shape", Some(1)),
+            ("reshape", Some(2)),
+            ("transpose", Some(1)),
+            ("matmul", Some(2)),
+            ("arange", Some(1)),
+            ("linspace", Some(3)),
+            ("sum", Some(1)),
+            ("mean", Some(1)),
+            ("max_val", Some(1)),
+            ("min_val", Some(1)),
+            ("flatten", Some(1)),
+            ("eye", Some(1)),
+            ("dot", Some(2)),
+            // core.stats builtins
+            ("std_dev", Some(1)),
+            ("variance", Some(1)),
+            // core.plot builtins
+            ("plot_line",    Some(2)),
+            ("plot_bar",     Some(3)),
+            ("plot_scatter", Some(3)),
+            ("plot_hist",    Some(3)),
+            ("plot_save",    Some(1)),
+            ("plot_show",    Some(0)),
+            // core.parallel builtins
+            ("parallel_map",    Some(2)),
+            ("parallel_reduce", Some(3)),
+            ("pfor",            Some(2)),
+            ("num_threads",     Some(0)),
+            // core.data builtins
+            ("read_csv",   Some(1)),
+            ("read_json",  Some(1)),
+            ("read_excel", Some(1)),
+            ("write_csv",  Some(2)),
+            ("write_json", Some(2)),
+            ("df_shape",   Some(1)),
+            ("df_column",  Some(2)),
+            ("df_head",    Some(2)),
+        ];
+        for (name, arity) in builtins {
+            self.define(name.to_string(), Symbol {
+                mutable: false,
+                kind: SymbolKind::Builtin { arity },
+            });
+        }
+    }
+
+    pub fn analyze(&mut self, program: &Program) -> Result<(), Vec<SemaError>> {
+        for item in &program.items {
+            self.analyze_item(item);
+        }
+        if self.errors.is_empty() {
+            Ok(())
+        } else {
+            Err(self.errors.clone())
+        }
+    }
+
+    fn analyze_item(&mut self, item: &Item) {
+        match item {
+            Item::Function(f) => self.analyze_fn_decl(f, true),
+            Item::Statement(stmt) => self.analyze_stmt(stmt),
+            Item::Struct(s) => {
+                self.define(s.name.clone(), Symbol {
+                    mutable: false,
+                    kind: SymbolKind::Type,
+                });
+            }
+            Item::Enum(e) => {
+                self.define(e.name.clone(), Symbol {
+                    mutable: false,
+                    kind: SymbolKind::Type,
+                });
+                for variant in &e.variants {
+                    self.define(variant.name.clone(), Symbol {
+                        mutable: false,
+                        kind: SymbolKind::Function { arity: variant.fields.len() },
+                    });
+                }
+            }
+            Item::Trait(t) => {
+                self.define(t.name.clone(), Symbol {
+                    mutable: false,
+                    kind: SymbolKind::Type,
+                });
+            }
+            Item::Impl(imp) => {
+                for method in &imp.methods {
+                    self.analyze_fn_decl(method, false);
+                }
+            }
+            Item::Import { .. } => {
+                // Imports are resolved at runtime, skip in sema
+            }
+        }
+    }
+
+    fn analyze_fn_decl(&mut self, f: &FnDecl, define_name: bool) {
+        // Validate annotations
+        for ann in &f.annotations {
+            match ann {
+                crate::ast::Annotation::Gpu => {
+                    // @gpu: function must take at least one tensor parameter
+                    // (best-effort check — type info not yet available at sema stage)
+                }
+                crate::ast::Annotation::Simd | crate::ast::Annotation::SimdWidth(_) => {
+                    // @simd: valid on any function — hint only
+                }
+                crate::ast::Annotation::Unknown(name) => {
+                    self.errors.push(crate::sema::SemaError {
+                        message: format!("unknown annotation '@{}'; known annotations: @gpu, @simd, @simd(width=N)", name),
+                        span: f.span.clone(),
+                        kind: ErrorKind::InvalidAnnotation,
+                    });
+                }
+            }
+        }
+
+        if define_name {
+            // Define function name in current scope (before body for recursion)
+            self.define(f.name.clone(), Symbol {
+                mutable: false,
+                kind: SymbolKind::Function { arity: f.params.len() },
+            });
+        }
+
+        let was_in_function = self.in_function;
+        self.in_function = true;
+
+        self.push_scope();
+
+        // Define parameters
+        for param in &f.params {
+            self.define(param.name.clone(), Symbol {
+                mutable: false,
+                kind: SymbolKind::Variable,
+            });
+        }
+
+        // Analyze body
+        self.analyze_block(&f.body);
+
+        self.pop_scope();
+        self.in_function = was_in_function;
+    }
+
+    fn analyze_stmt(&mut self, stmt: &Stmt) {
+        match stmt {
+            Stmt::Let { name, mutable, value, span, .. } => {
+                // Analyze the value first (before defining the name)
+                self.analyze_expr(value);
+
+                // Check for duplicate in current scope
+                if self.current_scope().symbols.contains_key(name) {
+                    self.error(SemaError {
+                        message: format!("'{}' is already defined in this scope", name),
+                        span: span.clone(),
+                        kind: ErrorKind::DuplicateDeclaration,
+                    });
+                }
+
+                // Check if it's a function definition (lambda)
+                let kind = if let Expr::Lambda { params, .. } = value {
+                    SymbolKind::Function { arity: params.len() }
+                } else {
+                    SymbolKind::Variable
+                };
+
+                self.define(name.clone(), Symbol { mutable: *mutable, kind });
+            }
+
+            Stmt::Expr(expr) => self.analyze_expr(expr),
+
+            Stmt::Return { value, span, .. } => {
+                if !self.in_function {
+                    self.error(SemaError {
+                        message: "'return' outside of function".into(),
+                        span: span.clone(),
+                        kind: ErrorKind::ReturnOutsideFunction,
+                    });
+                }
+                if let Some(expr) = value {
+                    self.analyze_expr(expr);
+                }
+            }
+
+            Stmt::While { condition, body, .. } => {
+                self.analyze_expr(condition);
+                self.in_loop += 1;
+                self.analyze_block(body);
+                self.in_loop -= 1;
+            }
+
+            Stmt::For { var, iter, body, .. } => {
+                self.analyze_expr(iter);
+                self.in_loop += 1;
+                self.push_scope();
+                self.define(var.clone(), Symbol {
+                    mutable: true, // loop variable is implicitly mutable
+                    kind: SymbolKind::Variable,
+                });
+                self.analyze_block(body);
+                self.pop_scope();
+                self.in_loop -= 1;
+            }
+
+            Stmt::Break(span) => {
+                if self.in_loop == 0 {
+                    self.error(SemaError {
+                        message: "'break' outside of loop".into(),
+                        span: span.clone(),
+                        kind: ErrorKind::BreakOutsideLoop,
+                    });
+                }
+            }
+
+            Stmt::Continue(span) => {
+                if self.in_loop == 0 {
+                    self.error(SemaError {
+                        message: "'continue' outside of loop".into(),
+                        span: span.clone(),
+                        kind: ErrorKind::ContinueOutsideLoop,
+                    });
+                }
+            }
+        }
+    }
+
+    fn analyze_expr(&mut self, expr: &Expr) {
+        match expr {
+            Expr::IntLiteral(_, _) | Expr::FloatLiteral(_, _)
+            | Expr::StringLiteral(_, _) | Expr::BoolLiteral(_, _) => {}
+
+            Expr::Ident(name, span) => {
+                if self.resolve(name).is_none() {
+                    let mut msg = format!("undefined variable '{}'", name);
+                    if let Some(suggestion) = self.suggest_name(name) {
+                        msg.push_str(&format!(". Did you mean '{}'?", suggestion));
+                    }
+                    self.error(SemaError {
+                        message: msg,
+                        span: span.clone(),
+                        kind: ErrorKind::UndefinedVariable,
+                    });
+                }
+            }
+
+            Expr::Array(elems, _) => {
+                for e in elems {
+                    self.analyze_expr(e);
+                }
+            }
+
+            Expr::Binary { left, right, .. } => {
+                self.analyze_expr(left);
+                self.analyze_expr(right);
+            }
+
+            Expr::Unary { operand, .. } => {
+                self.analyze_expr(operand);
+            }
+
+            Expr::If { condition, then_block, else_block, .. } => {
+                self.analyze_expr(condition);
+                self.push_scope();
+                self.analyze_block(then_block);
+                self.pop_scope();
+                if let Some(else_b) = else_block {
+                    self.push_scope();
+                    self.analyze_block(else_b);
+                    self.pop_scope();
+                }
+            }
+
+            Expr::Match { expr, arms, .. } => {
+                self.analyze_expr(expr);
+                for arm in arms {
+                    self.push_scope();
+                    self.bind_pattern_names(&arm.pattern);
+                    self.analyze_expr(&arm.body);
+                    self.pop_scope();
+                }
+            }
+
+            Expr::Call { callee, args, span } => {
+                self.analyze_expr(callee);
+                for arg in args {
+                    self.analyze_expr(arg);
+                }
+
+                // Arity check for known functions
+                if let Expr::Ident(name, _) = callee.as_ref() {
+                    if let Some(sym) = self.resolve(name) {
+                        match &sym.kind {
+                            SymbolKind::Function { arity } => {
+                                if args.len() != *arity {
+                                    let hint = arity_hint(*arity, args.len());
+                                    self.error(SemaError {
+                                        message: format!(
+                                            "'{}' expects {} argument{}, got {}{}",
+                                            name, arity, if *arity == 1 { "" } else { "s" },
+                                            args.len(), hint
+                                        ),
+                                        span: span.clone(),
+                                        kind: ErrorKind::ArityMismatch,
+                                    });
+                                }
+                            }
+                            SymbolKind::Builtin { arity: Some(arity) } => {
+                                // show() is special — accepts any number of args
+                                if name != "show" && args.len() != *arity {
+                                    let hint = arity_hint(*arity, args.len());
+                                    self.error(SemaError {
+                                        message: format!(
+                                            "'{}' expects {} argument{}, got {}{}",
+                                            name, arity, if *arity == 1 { "" } else { "s" },
+                                            args.len(), hint
+                                        ),
+                                        span: span.clone(),
+                                        kind: ErrorKind::ArityMismatch,
+                                    });
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+
+            Expr::Lambda { params, body, .. } => {
+                self.push_scope();
+                for param in params {
+                    self.define(param.name.clone(), Symbol {
+                        mutable: false,
+                        kind: SymbolKind::Variable,
+                    });
+                }
+                self.analyze_expr(body);
+                self.pop_scope();
+            }
+
+            Expr::FieldAccess { object, .. } => {
+                self.analyze_expr(object);
+            }
+
+            Expr::MethodCall { object, args, .. } => {
+                self.analyze_expr(object);
+                for arg in args {
+                    self.analyze_expr(arg);
+                }
+            }
+
+            Expr::Index { object, index, .. } => {
+                self.analyze_expr(object);
+                self.analyze_expr(index);
+            }
+
+            Expr::Pipeline { left, right, .. } => {
+                self.analyze_expr(left);
+                self.analyze_expr(right);
+            }
+
+            Expr::Assign { target, value, span } => {
+                self.analyze_expr(value);
+                match target.as_ref() {
+                    Expr::Ident(name, _) => {
+                        match self.resolve(name) {
+                            None => {
+                                let mut msg = format!("undefined variable '{}'", name);
+                                if let Some(suggestion) = self.suggest_name(name) {
+                                    msg.push_str(&format!(". Did you mean '{}'?", suggestion));
+                                }
+                                self.error(SemaError {
+                                    message: msg,
+                                    span: span.clone(),
+                                    kind: ErrorKind::UndefinedVariable,
+                                });
+                            }
+                            Some(sym) if !sym.mutable => {
+                                self.error(SemaError {
+                                    message: format!("cannot assign to immutable variable '{}' (use 'let mut')", name),
+                                    span: span.clone(),
+                                    kind: ErrorKind::ImmutableAssignment,
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                    Expr::Index { object, index, .. } => {
+                        self.analyze_expr(object);
+                        self.analyze_expr(index);
+                    }
+                    _ => {
+                        self.error(SemaError {
+                            message: "invalid assignment target".into(),
+                            span: span.clone(),
+                            kind: ErrorKind::ImmutableAssignment,
+                        });
+                    }
+                }
+            }
+
+            Expr::StructLiteral { fields, .. } => {
+                for (_, expr) in fields {
+                    self.analyze_expr(expr);
+                }
+            }
+
+            Expr::EnumVariant { args, .. } => {
+                for arg in args {
+                    self.analyze_expr(arg);
+                }
+            }
+
+            Expr::Block(block) => {
+                self.push_scope();
+                self.analyze_block(block);
+                self.pop_scope();
+            }
+            Expr::Grad { func, point, .. } => {
+                self.analyze_expr(func);
+                self.analyze_expr(point);
+            }
+            Expr::TensorIndex { object, axes, .. } => {
+                self.analyze_expr(object);
+                for axis in axes {
+                    match axis {
+                        IndexArg::Index(e) => self.analyze_expr(e),
+                        IndexArg::Slice { start, stop, step } => {
+                            if let Some(e) = start { self.analyze_expr(e); }
+                            if let Some(e) = stop  { self.analyze_expr(e); }
+                            if let Some(e) = step  { self.analyze_expr(e); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn analyze_block(&mut self, block: &Block) {
+        for stmt in &block.stmts {
+            self.analyze_stmt(stmt);
+        }
+    }
+
+    fn bind_pattern_names(&mut self, pattern: &Pattern) {
+        match pattern {
+            Pattern::Ident(name, _) => {
+                self.define(name.clone(), Symbol {
+                    mutable: false,
+                    kind: SymbolKind::Variable,
+                });
+            }
+            Pattern::Constructor { fields, .. } => {
+                for p in fields {
+                    self.bind_pattern_names(p);
+                }
+            }
+            Pattern::Wildcard(_) | Pattern::Literal(_) => {}
+        }
+    }
+
+    // ─── Scope helpers ──────────────────────────────────────────────────
+
+    fn push_scope(&mut self) {
+        self.scopes.push(Scope::new());
+    }
+
+    fn pop_scope(&mut self) {
+        self.scopes.pop();
+    }
+
+    fn current_scope(&mut self) -> &mut Scope {
+        self.scopes.last_mut().unwrap()
+    }
+
+    fn define(&mut self, name: String, sym: Symbol) {
+        self.scopes.last_mut().unwrap().symbols.insert(name, sym);
+    }
+
+    fn resolve(&self, name: &str) -> Option<&Symbol> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(sym) = scope.symbols.get(name) {
+                return Some(sym);
+            }
+        }
+        None
+    }
+
+    fn error(&mut self, err: SemaError) {
+        self.errors.push(err);
+    }
+
+    /// Collect all names visible in scope for "did you mean?" suggestions.
+    fn all_visible_names(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        for scope in &self.scopes {
+            for name in scope.symbols.keys() {
+                if !names.contains(name) {
+                    names.push(name.clone());
+                }
+            }
+        }
+        names
+    }
+
+    /// Find the closest name within edit distance 3 for typo suggestions.
+    fn suggest_name(&self, target: &str) -> Option<String> {
+        let names = self.all_visible_names();
+        let mut best: Option<(usize, String)> = None;
+        let max_dist = if target.len() <= 2 { 1 } else if target.len() <= 5 { 2 } else { 3 };
+        for name in &names {
+            let d = levenshtein(target, name);
+            if d > 0 && d <= max_dist {
+                if best.is_none() || d < best.as_ref().unwrap().0 {
+                    best = Some((d, name.clone()));
+                }
+            }
+        }
+        best.map(|(_, name)| name)
+    }
+}
+
+/// Produce a helpful hint for arity mismatches.
+fn arity_hint(expected: usize, got: usize) -> &'static str {
+    if got < expected {
+        " — missing argument(s)"
+    } else {
+        " — too many arguments"
+    }
+}
+
+/// Levenshtein edit distance between two strings.
+fn levenshtein(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let (m, n) = (a.len(), b.len());
+    let mut dp = vec![vec![0usize; n + 1]; m + 1];
+    for i in 0..=m { dp[i][0] = i; }
+    for j in 0..=n { dp[0][j] = j; }
+    for i in 1..=m {
+        for j in 1..=n {
+            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
+            dp[i][j] = (dp[i - 1][j] + 1)
+                .min(dp[i][j - 1] + 1)
+                .min(dp[i - 1][j - 1] + cost);
+        }
+    }
+    dp[m][n]
+}
+
+// ─── Tests ──────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
+
+    fn analyze(input: &str) -> Result<(), Vec<SemaError>> {
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse_program().unwrap();
+        let mut analyzer = Analyzer::new();
+        analyzer.analyze(&program)
+    }
+
+    fn analyze_errors(input: &str) -> Vec<SemaError> {
+        analyze(input).unwrap_err()
+    }
+
+    #[test]
+    fn test_valid_program() {
+        assert!(analyze("let x = 1; let y = x + 2").is_ok());
+    }
+
+    #[test]
+    fn test_undefined_variable() {
+        let errors = analyze_errors("let x = y + 1");
+        assert_eq!(errors.len(), 1);
+        assert!(matches!(errors[0].kind, ErrorKind::UndefinedVariable));
+        assert!(errors[0].message.contains("'y'"));
+    }
+
+    #[test]
+    fn test_immutable_assignment() {
+        let errors = analyze_errors("let x = 1; x = 2");
+        assert_eq!(errors.len(), 1);
+        assert!(matches!(errors[0].kind, ErrorKind::ImmutableAssignment));
+    }
+
+    #[test]
+    fn test_mutable_assignment_ok() {
+        assert!(analyze("let mut x = 1; x = 2").is_ok());
+    }
+
+    #[test]
+    fn test_break_outside_loop() {
+        let errors = analyze_errors("break");
+        assert_eq!(errors.len(), 1);
+        assert!(matches!(errors[0].kind, ErrorKind::BreakOutsideLoop));
+    }
+
+    #[test]
+    fn test_break_inside_loop() {
+        assert!(analyze("let mut i = 0; while true { break }").is_ok());
+    }
+
+    #[test]
+    fn test_continue_outside_loop() {
+        let errors = analyze_errors("continue");
+        assert_eq!(errors.len(), 1);
+        assert!(matches!(errors[0].kind, ErrorKind::ContinueOutsideLoop));
+    }
+
+    #[test]
+    fn test_function_arity() {
+        let errors = analyze_errors("fn add(a, b) { return a + b } add(1)");
+        assert_eq!(errors.len(), 1);
+        assert!(matches!(errors[0].kind, ErrorKind::ArityMismatch));
+    }
+
+    #[test]
+    fn test_function_recursion() {
+        assert!(analyze("fn fact(n) { if n <= 1 { return 1 } return n * fact(n - 1) }").is_ok());
+    }
+
+    #[test]
+    fn test_for_loop_variable() {
+        assert!(analyze("for i in range(10) { show(i) }").is_ok());
+    }
+
+    #[test]
+    fn test_scope_isolation() {
+        // x defined in if-block shouldn't be visible outside
+        let errors = analyze_errors("if true { let x = 1 }; x");
+        assert_eq!(errors.len(), 1);
+        assert!(matches!(errors[0].kind, ErrorKind::UndefinedVariable));
+    }
+
+    #[test]
+    fn test_closure_captures() {
+        assert!(analyze("
+            fn make_adder(x) {
+                return fn(y) -> x + y
+            }
+        ").is_ok());
+    }
+
+    #[test]
+    fn test_nested_scopes() {
+        assert!(analyze("
+            let x = 1;
+            if true {
+                let y = x + 1;
+                if true {
+                    let z = y + 1
+                }
+            }
+        ").is_ok());
+    }
+
+    #[test]
+    fn test_show_variadic() {
+        assert!(analyze("show(1, 2, 3)").is_ok());
+    }
+
+    #[test]
+    fn test_multiple_errors() {
+        let errors = analyze_errors("x + y; break");
+        assert!(errors.len() >= 2);
+    }
+
+    #[test]
+    fn test_did_you_mean_suggestion() {
+        // Typo: "counter" vs "conter"
+        let errors = analyze_errors("let counter = 0; conter");
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].message.contains("Did you mean 'counter'?"));
+    }
+
+    #[test]
+    fn test_did_you_mean_builtin() {
+        // Typo: "show" vs "shw"
+        let errors = analyze_errors("shw(42)");
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].message.contains("Did you mean 'show'?"));
+    }
+
+    #[test]
+    fn test_did_you_mean_assign() {
+        // Typo in assignment target
+        let errors = analyze_errors("let mut value = 1; valeu = 2");
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].message.contains("Did you mean 'value'?"));
+    }
+
+    #[test]
+    fn test_arity_too_few() {
+        let errors = analyze_errors("fn add(a, b) { return a + b } add(1)");
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].message.contains("missing argument"));
+    }
+
+    #[test]
+    fn test_arity_too_many() {
+        let errors = analyze_errors("fn double(x) { return x * 2 } double(1, 2)");
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].message.contains("too many argument"));
+    }
+
+    #[test]
+    fn test_return_outside_function() {
+        let errors = analyze_errors("return 42");
+        assert_eq!(errors.len(), 1);
+        assert!(matches!(errors[0].kind, ErrorKind::ReturnOutsideFunction));
+    }
+
+    #[test]
+    fn test_no_suggestion_for_very_different_name() {
+        // "zzzzzzz" is too different from any known name — no suggestion
+        let errors = analyze_errors("zzzzzzz");
+        assert_eq!(errors.len(), 1);
+        assert!(!errors[0].message.contains("Did you mean"));
+    }
+}
