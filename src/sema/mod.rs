@@ -407,8 +407,8 @@ impl Analyzer {
                     self.analyze_expr(val_expr);
                 }
 
-                // Arity check for known functions (skip when named args are used — order enforced at runtime)
-                let effective_arg_count = if named_args.is_empty() { args.len() } else { named_args.len() };
+                // Arity check: count positional + named args together
+                let effective_arg_count = args.len() + named_args.len();
                 if let Expr::Ident(name, _) = callee.as_ref() {
                     if let Some(sym) = self.resolve(name) {
                         match &sym.kind {

@@ -434,6 +434,31 @@ impl InferCtx {
                 Box::new(Ty::Float),
             ),
         });
+
+        // panic: (t0, ...) -> unit  — variadic, accepts any args, returns unit
+        let panic_v = self.gen.fresh_id();
+        self.env.bind("panic".to_string(), TypeScheme {
+            quantified: vec![panic_v],
+            shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Var(panic_v)], Box::new(Ty::Unit)),
+        });
+
+        // assert: (bool, t_msg?) -> unit  — model as (bool) -> unit; extra args checked at runtime
+        // Use a variadic-style by registering as (t0) -> unit so arity check is relaxed in sema
+        let assert_v = self.gen.fresh_id();
+        self.env.bind("assert".to_string(), TypeScheme {
+            quantified: vec![assert_v],
+            shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Var(assert_v)], Box::new(Ty::Unit)),
+        });
+
+        // assert_eq: (t0, t1, t_msg?) -> unit — variadic-style
+        let aeq_v = self.gen.fresh_id();
+        self.env.bind("assert_eq".to_string(), TypeScheme {
+            quantified: vec![aeq_v],
+            shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Var(aeq_v)], Box::new(Ty::Unit)),
+        });
     }
 
     fn error(&mut self, message: String, span: Option<Span>) {
@@ -811,19 +836,27 @@ impl InferCtx {
 
             Expr::Call { callee, args, named_args, span } => {
                 let callee_ty = self.infer_expr(callee);
-                let arg_tys: Vec<Ty> = if named_args.is_empty() {
-                    args.iter().map(|a| self.infer_expr(a)).collect()
-                } else {
-                    named_args.iter().map(|(_, e)| self.infer_expr(e)).collect()
-                };
+                // Collect types from all args: positional first, then named
+                let mut arg_tys: Vec<Ty> = args.iter().map(|a| self.infer_expr(a)).collect();
+                for (_, e) in named_args { arg_tys.push(self.infer_expr(e)); }
                 let ret_ty = self.gen.fresh();
 
-                let expected_fn = Ty::Fn(arg_tys, Box::new(ret_ty.clone()));
-                if let Err(e) = unify(&callee_ty, &expected_fn, &mut self.subst) {
-                    self.error(
-                        format!("call: {}", e.message),
-                        Some(span.clone()),
-                    );
+                // Variadic builtins: skip arity unification, just return unit
+                let variadic_builtins = ["show", "panic", "assert", "assert_eq"];
+                let is_variadic = if let Expr::Ident(name, _) = callee.as_ref() {
+                    variadic_builtins.contains(&name.as_str())
+                } else {
+                    false
+                };
+
+                if !is_variadic {
+                    let expected_fn = Ty::Fn(arg_tys, Box::new(ret_ty.clone()));
+                    if let Err(e) = unify(&callee_ty, &expected_fn, &mut self.subst) {
+                        self.error(
+                            format!("call: {}", e.message),
+                            Some(span.clone()),
+                        );
+                    }
                 }
 
                 ret_ty

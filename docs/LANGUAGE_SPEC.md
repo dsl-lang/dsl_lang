@@ -1,6 +1,6 @@
 # DSL-Lang Language Specification
 
-**Version:** 0.1.0
+**Version:** 1.2.0
 **Status:** Working draft
 
 DSL-Lang is a multi-paradigm programming language designed for Data Science and Machine Learning. It compiles to native code via LLVM and features static typing with inference, first-class tensors, and automatic differentiation.
@@ -30,7 +30,12 @@ Plain `#` comments are discarded by the lexer. `##` comments are preserved as `D
 ```
 42              # integer (i64)
 3.14            # float (f64)
-"hello\nworld"  # string (with escape sequences: \n \t \\ \")
+"hello\nworld"  # string (escape sequences: \n \t \r \0 \\ \" \{ \})
+"Hello {name}!" # interpolated string — {expr} evaluated at runtime
+"""
+line 1
+line 2
+"""             # triple-quoted multi-line string (newlines literal)
 true            # boolean
 false           # boolean
 [1, 2, 3]      # array literal
@@ -71,8 +76,9 @@ _private
 | `=` | Assignment |
 | `->` | Return type annotation, match arm |
 | `\|>` | Pipeline |
-| `.` | Field access |
-| `::` | Module path |
+| `.` | Field access / method call |
+| `::` | Enum variant / module path |
+| `?` | Postfix — unwrap `Ok`/`Some`, propagate `Err`/`None` |
 
 ### 1.6 Semicolons
 
@@ -139,8 +145,11 @@ fn add(a: int, b: int) -> int {
 ### 3.2 Calling
 
 ```
-let result = add(3, 4)   # 7
+let result = add(3, 4)        # positional — 7
+let result = add(b=4, a=3)    # named — order-independent, same result
 ```
+
+Named arguments can be passed in any order. The interpreter reorders them to match the parameter declaration order. Positional and named arguments cannot be mixed in the same call.
 
 ### 3.3 Recursion
 
@@ -1069,11 +1078,17 @@ call        = "(" args? ")"
 index       = "[" expr "]"
 field       = "." IDENT ("(" args? ")")?
 
-primary     = INT | FLOAT | STRING | "true" | "false"
+primary     = INT | FLOAT | STRING | INTERP_STRING | TRIPLE_STRING
+            | "true" | "false"
             | IDENT ("::" IDENT ("(" args? ")")? | struct_lit)?
             | "(" expr ")"
             | "[" (expr ("," expr)*)? "]"
             | if_expr | match_expr | block | lambda
+
+postfix     = primary (call | index | field_access | "?")*
+call        = "(" (positional_args | named_args) ")"
+positional_args = expr ("," expr)*
+named_args  = IDENT "=" expr ("," IDENT "=" expr)*
 
 block       = "{" stmt* "}"
 if_expr     = "if" expr block ("else" (if_expr | block))?
@@ -1081,3 +1096,109 @@ match_expr  = "match" expr "{" (arm ("," arm)*)? "}"
 arm         = pattern "->" expr
 lambda      = "fn" "(" params? ")" ("->" expr | block)
 ```
+
+---
+
+## 16. String Interpolation (v1.2.0)
+
+Embed any expression directly inside a string literal using `{expr}`:
+
+```
+let name = "Alice"
+let age  = 30
+let msg  = "Hello {name}, you are {age} years old!"
+show(msg)   # Hello Alice, you are 30 years old!
+```
+
+**Rules:**
+- Any DSL expression can appear inside `{…}`, including arithmetic and function calls
+- Multiple placeholders are allowed: `"{x} + {y} = {x + y}"`
+- To include a literal `{` or `}`, escape it: `"\{not interpolated\}"`
+- No interpolation inside triple-quoted strings `"""..."""`
+
+**Triple-quoted strings** preserve newlines and avoid escape sequences:
+
+```
+let sql = """
+    SELECT *
+    FROM users
+    WHERE age > 18
+"""
+```
+
+---
+
+## 17. The `?` Operator (v1.2.0)
+
+The postfix `?` operator provides ergonomic error propagation for `Result` and `Option` values.
+
+```
+# Unwrap Ok(v) → v; propagate Err upward
+fn parse_and_double(s: string) -> int {
+    let n = to_int(s)?   # propagates Err if to_int fails
+    return n * 2
+}
+```
+
+**Semantics:**
+- `Ok(v)?` → evaluates to `v`
+- `Some(v)?` → evaluates to `v`
+- `Err(e)?` → immediately propagates the error out of the enclosing function
+- `None?` → immediately propagates `None` out of the enclosing function
+- Any other value → passes through unchanged (identity)
+
+---
+
+## 18. `panic`, `assert`, `assert_eq` Builtins (v1.2.0)
+
+### `panic(message)`
+
+Immediately terminates execution with an error:
+
+```
+fn divide(a, b) {
+    if b == 0 { panic("division by zero") }
+    return a / b
+}
+```
+
+### `assert(condition)` / `assert(condition, message)`
+
+Raises a runtime error if `condition` is not `true`:
+
+```
+assert(x > 0)
+assert(x > 0, "x must be positive")
+```
+
+### `assert_eq(a, b)` / `assert_eq(a, b, message)`
+
+Raises a runtime error if `a != b`:
+
+```
+assert_eq(factorial(5), 120)
+assert_eq(result, expected, "test failed")
+```
+
+---
+
+## 19. Named Function Arguments (v1.2.0)
+
+Arguments can be passed by name, in any order:
+
+```
+fn connect(host, port, timeout) {
+    # ...
+}
+
+# Positional (declaration order)
+connect("localhost", 8080, 30)
+
+# Named (any order — clearer at call site)
+connect(timeout=30, host="localhost", port=8080)
+```
+
+**Restrictions:**
+- Positional and named arguments cannot be mixed in the same call
+- All parameter names must be provided when using named-argument style
+- Named argument order at the call site does not matter; the interpreter reorders to match declaration order

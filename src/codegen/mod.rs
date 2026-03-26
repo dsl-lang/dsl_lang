@@ -1051,11 +1051,37 @@ impl Interpreter {
             Expr::Call { callee, args, named_args, .. } => {
                 let func = self.eval_expr(callee)?;
                 if !named_args.is_empty() {
-                    // Named-argument call: reorder args to match parameter order
+                    // Mixed or pure named-argument call.
+                    // Positional args (if any) are passed first as positional-named pairs,
+                    // using the parameter names from the function declaration.
+                    // We'll let call_function_named handle reordering.
+                    // Evaluate all positional args and then named args.
+                    let pos_vals: Result<Vec<Value>, _> = args.iter().map(|a| self.eval_expr(a)).collect();
+                    let pos_vals = pos_vals?;
                     let named_vals: Result<Vec<(String, Value)>, _> = named_args.iter()
                         .map(|(n, e)| self.eval_expr(e).map(|v| (n.clone(), v)))
                         .collect();
-                    self.call_function_named(func, named_vals?)
+                    let named_vals = named_vals?;
+                    if pos_vals.is_empty() {
+                        self.call_function_named(func, named_vals)
+                    } else {
+                        // Mix of positional and named: get param names from function
+                        let params = match &func {
+                            Value::Function { params, .. } => params.clone(),
+                            _ => return Err(self.err("named args used on non-function value".to_string())),
+                        };
+                        if pos_vals.len() > params.len() {
+                            return Err(self.err(format!(
+                                "too many positional arguments: function has {} params",
+                                params.len()
+                            )));
+                        }
+                        // Bind positional args to the first N param names
+                        let mut all_named: Vec<(String, Value)> =
+                            params[..pos_vals.len()].iter().zip(pos_vals).map(|(n, v)| (n.clone(), v)).collect();
+                        all_named.extend(named_vals);
+                        self.call_function_named(func, all_named)
+                    }
                 } else {
                     let arg_vals: Result<Vec<_>, _> = args.iter().map(|a| self.eval_expr(a)).collect();
                     self.call_function(func, arg_vals?)
@@ -1659,6 +1685,8 @@ impl Interpreter {
                 let result = match self.eval_block(&body) {
                     Ok(val) => Ok(val),
                     Err(EvalError { signal: Some(Signal::Return(val)), .. }) => Ok(val),
+                    // ? operator propagated an Err/None — return it as the function's value
+                    Err(EvalError { signal: Some(Signal::PropagateErr(val)), .. }) => Ok(val),
                     Err(e) => Err(e),
                 };
 
@@ -1706,6 +1734,7 @@ impl Interpreter {
                 let result = match self.eval_block(&body) {
                     Ok(val) => Ok(val),
                     Err(EvalError { signal: Some(Signal::Return(val)), .. }) => Ok(val),
+                    Err(EvalError { signal: Some(Signal::PropagateErr(val)), .. }) => Ok(val),
                     Err(e) => Err(e),
                 };
                 env_pop(&mut self.env);
@@ -4522,18 +4551,25 @@ mod tests {
         );
     }
 
-    // ? operator: propagates Err
+    // ? operator: propagates Err — function returns Result::Err as its value
     #[test]
     fn test_try_operator_err_propagates() {
-        let err = eval_err("
+        // With ? semantics: the function returns Result::Err("oops") as its value.
+        // This matches Rust-style ? behavior: error is propagated as the return value.
+        let val = eval("
             fn get_val() {
                 let r = Result::Err(\"oops\")
                 r?
             }
             get_val()
         ");
-        assert!(err.contains("oops") || err.contains("propagated") || err.contains("Err"),
-            "got: {}", err);
+        match val {
+            Value::Enum { ref variant, ref fields, .. } if variant == "Err" => {
+                let msg = format!("{}", fields.first().cloned().unwrap_or(Value::Unit));
+                assert!(msg.contains("oops"), "got: {}", msg);
+            }
+            other => panic!("expected Err variant, got: {:?}", other),
+        }
     }
 
     // ? operator: unwraps Some
