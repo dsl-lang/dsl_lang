@@ -71,6 +71,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 18
+          sudo apt-get install -y libpolly-18-dev || true
           echo "LLVM_SYS_180_PREFIX=/usr/lib/llvm-18" >> $GITHUB_ENV
 
       - name: Install LLVM 18 (macOS)
@@ -80,19 +81,26 @@ jobs:
           LLVM_PREFIX="$(brew --prefix llvm@18)"
           echo "LLVM_SYS_180_PREFIX=${LLVM_PREFIX}" >> $GITHUB_ENV
           echo "LIBRARY_PATH=${LLVM_PREFIX}/lib" >> $GITHUB_ENV
+          echo "LDFLAGS=-L${LLVM_PREFIX}/lib" >> $GITHUB_ENV
 
       - name: Install LLVM 18 (Windows)
         if: runner.os == 'Windows'
         run: |
-          choco install llvm --version=18.1.8 -y
+          choco install llvm --version=18.1.8 --allow-downgrade -y
           echo "LLVM_SYS_180_PREFIX=C:\Program Files\LLVM" >> $env:GITHUB_ENV
 
       # ── Build & Test ───────────────────────────────────────────────────
       - name: Build (full — with LLVM)
+        env:
+          LLVM_LINK_LLVM_DYLIB: "1"
         run: cargo build --workspace --features llvm
 
       - name: Test (full — with LLVM)
+        env:
+          LLVM_LINK_LLVM_DYLIB: "1"
         run: cargo test --workspace --features llvm
 
       - name: Verify --version works (full)
+        env:
+          LLVM_LINK_LLVM_DYLIB: "1"
         run: cargo run --features llvm -- --version
