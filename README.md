@@ -295,9 +295,9 @@ cargo test --features llvm        # full (324 tests)
 | v0.4.0 — Data science core (tensors, broadcasting, slicing) | Complete |
 | v0.5.0 — Automatic differentiation | Complete |
 | v0.6.0 — GPU annotations + parallelism | Complete |
+| v0.7.0 — GPU/NVPTX (PTX emission + CUDA driver dispatch) | Complete |
 | v1.0.0 — Production ready (full toolchain) | Complete |
 | v1.1.0 — Distribution (installers, package managers) | In Progress |
-| v0.7.0 — GPU/NVPTX (real kernel dispatch) | In Progress |
 
 ---
 
