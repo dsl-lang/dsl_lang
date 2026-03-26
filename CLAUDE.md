@@ -38,6 +38,20 @@ Never use external material without citing it. This is required for legal, acade
 
 ---
 
+## Uniqueness Rule
+
+**IMPORTANT:** Whenever a feature is added, changed, or removed that affects what makes DSL-Lang different from other languages (Python, Julia, R, Rust, etc.):
+
+1. Update `docs/product/UNIQUENESS.md` to reflect the change:
+   - Add new differentiators when unique features land
+   - Update existing entries if behavior or scope changes
+   - Remove or downgrade entries if a gap is closed by another language
+2. Focus on: language-level features (vs library-level in competitors), cross-cutting integrations (e.g. TF-IDF returning a native `Tensor`), stdlib design philosophy, and reproducibility/ergonomics wins
+
+This document is the single source of truth for communicating DSL-Lang's competitive edge to users, contributors, and evaluators.
+
+---
+
 ## Project Overview
 
 We are building **DSL-Lang**, a new programming language from scratch, designed specifically for **Data Science and Machine Learning** workloads.
@@ -52,7 +66,7 @@ We are building **DSL-Lang**, a new programming language from scratch, designed 
 
 ---
 
-## Current Status (as of 2026-03-26, updated for v1.4.0)
+## Current Status (as of 2026-03-27, updated for v1.5.0)
 
 ### What's implemented
 
@@ -118,8 +132,14 @@ We are building **DSL-Lang**, a new programming language from scratch, designed 
 - **`core.datetime` builtins**: `dt_now`, `dt_today`, `dt_parse`, `dt_format`, `dt_diff_days`, `dt_diff_secs`, `dt_add_days`, `dt_sub_days`, `dt_add_hours`, `dt_sub_hours`, `dt_timestamp`, `dt_from_timestamp`, `dt_year`, `dt_month`, `dt_day`, `dt_hour`, `dt_minute`, `dt_second`, `dt_weekday`, `dt_is_leap_year`, `dt_days_in_month`
 - **`core.collections` builtins**: `counter`, `group_by`, `zip_arrays`, `unzip`, `flatten_deep`, `unique`, `chunk`, `windows`, `take`, `drop_n`, `take_while`, `drop_while`, `partition`, `frequency`, `sorted_by_key`, `min_by`, `max_by`, `enumerate_array`, `interleave`, `dict_new`, `dict_get`, `dict_set`, `dict_keys`, `dict_values`, `dict_has`
 - **Parser fix**: `tensor`/`grad` usable as variable names (contextual keywords)
+- **`core.random` builtins**: `random_seed`, `random_uniform`, `random_int`, `random_normal`, `random_exponential`, `random_bernoulli`, `random_choice`, `random_shuffle`, `random_uniform_tensor`, `random_normal_tensor`
+- **`core.io` builtins**: `file_read`, `file_write`, `file_append`, `file_exists`, `file_delete`, `file_size`, `path_join`, `path_dirname`, `path_basename`, `path_stem`, `path_ext`, `path_is_file`, `path_is_dir`, `path_abs`, `dir_create`, `dir_list`, `dir_walk`, `env_get`, `env_set`, `env_home`, `env_cwd`
+- **`core.stats` advanced builtins** (extended): `median`, `percentile`, `iqr`, `mode_val`, `skewness`, `kurtosis`, `correlation`, `covariance`, `ttest_1samp`, `ttest_ind`, `bootstrap_ci` (+ existing 6)
+- **`core.regex` builtins**: `regex_match`, `regex_search`, `regex_find_all`, `regex_groups`, `regex_replace`, `regex_replace_all`, `regex_split`
+- **`core.crypto` builtins**: `sha256`, `sha512`, `md5`, `base64_encode`, `base64_decode`, `hex_encode`, `hex_decode`, `uuid_v4`
+- **`core.text` builtins**: `text_tokenize`, `text_tokenize_sentences`, `text_normalize`, `text_remove_stopwords`, `text_stem`, `text_ngrams`, `text_bag_of_words`, `text_tfidf`, `text_edit_distance`, `text_cosine_similarity`, `text_jaccard`
 
-### Test count: 296 passing (interpreter suite) / 296 total across all modules (v1.4.0)
+### Test count: 354 passing (interpreter suite) / 354 total across all modules (v1.5.0)
 
 ---
 
@@ -206,6 +226,12 @@ Build order (completed phases marked):
 | `core.string` | split, join, strip, case, find, pad, reverse, bytes — **Done** |
 | `core.datetime` | parse, format, diff, add, components, leap year, days_in_month — **Done** |
 | `core.collections` | counter, group_by, zip, flatten, unique, chunk, dict, sorted_by_key — **Done** |
+| `core.random` | seeded PRNG, distributions (uniform, normal, exponential, Bernoulli), tensor sampling — **Done** |
+| `core.io` | file read/write/append/delete, path ops (join, basename, ext, walk), env vars — **Done** |
+| `core.stats` (advanced) | percentile, IQR, mode, skewness, kurtosis, correlation, t-tests, bootstrap CI — **Done** |
+| `core.regex` | RE2-compatible match/search/replace/split/groups (linear time) — **Done** |
+| `core.crypto` | SHA-256/512, MD5, base64, hex, UUID v4 (pure Rust) — **Done** |
+| `core.text` | tokenize, n-grams, TF-IDF tensor, Porter stemmer, edit distance, cosine/Jaccard — **Done** |
 
 ---
 
@@ -315,6 +341,7 @@ Run individual benchmarks with:
 20. ~~**Language polish (v1.2.0)**~~ — Done (branch: `feature/v1.2.0-language-polish`). String interpolation (`"Hello {name}!"`), triple-quote strings (`"""..."""`), `panic()`/`assert()`/`assert_eq()` builtins, `?` operator for Result/Option propagation, named function arguments (`foo(x=1, y=2)`), parser error recovery (multi-error collection). 18 new tests (275 interpreter suite). **Completes v1.2.0 core.**
 21. ~~**`core.nn` and `core.optim` (v1.3.0)**~~ — Done. `relu`, `leaky_relu`, `sigmoid`, `tanh_act`, `softmax`, `linear`, `mse_loss`, `cross_entropy`, `dropout`, `batch_norm` in `core.nn`; `sgd_step`, `adam_init`, `adam_step`, `clip_grad`, `l2_reg` in `core.optim`. Parser fix: `tensor`/`grad` as contextual keywords (usable as variable names). 21 new tests (296 interpreter suite). See `examples/nn_demo.dsl` and `examples/optim_demo.dsl`. **Completes v1.3.0.**
 22. ~~**General-purpose standard library packages (v1.4.0)**~~ — Done (branch: `feature/v1.4.0-stdlib-packages`). Four new core packages: `core.math` (34 builtins — trig, logs, roots, rounding, integer math, constants), `core.string` (26 builtins — split/join, case, search, padding, bytes), `core.datetime` (21 builtins — parse, format, arithmetic, components, calendar utils), `core.collections` (26 builtins — counter, group_by, zip, flatten, dict, chunk, windows, sorted_by_key, min/max_by, etc.). No new crate dependencies — datetime uses pure Rust integer math (Howard Hinnant civil algorithm). All passes updated (sema, type inference). 4 new demo files. All 296 tests pass. **Completes v1.4.0.**
+23. ~~**DS/ML essentials standard library (v1.5.0)**~~ — Done (branch: `feature/v1.5.0-stdlib-packages`). Six new packages: `core.random` (seeded Xorshift64 PRNG, 10 builtins — solves ML reproducibility, one `random_seed(n)` seeds everything), `core.io` (file system + path + env, 20 builtins — pure `std::fs`/`std::path`, zero new crate deps), `core.stats` advanced (11 new builtins — percentile, IQR, mode, skewness, kurtosis, correlation, covariance, Welch t-tests, bootstrap CI), `core.regex` (7 builtins — RE2-compatible linear-time matching via `regex` crate), `core.crypto` (8 builtins — SHA-256/512, MD5, base64, hex, UUID v4, pure Rust no external C), `core.text` (11 builtins — tokenization, n-grams, bag-of-words, TF-IDF returning native tensors, Porter stemmer, edit distance, cosine/Jaccard similarity; first NLP primitives in a compiled language stdlib). All passes updated (sema, type inference). 6 new demo files. 58 new tests. **354 total tests pass. Completes v1.5.0.**
 
 ---
 
