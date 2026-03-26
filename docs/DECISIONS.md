@@ -4,6 +4,26 @@ This file records architectural and language design decisions with rationale. Ne
 
 ---
 
+## 2026-03-26: v1.2.0 Language Polish — design choices
+
+**Decision:** Add six high-value language quality-of-life features to close the gap with Python and modern systems languages.
+
+**Key decisions within this:**
+
+1. **String interpolation via `{expr}` syntax (not `${expr}`):** Python f-strings use `f"..."` prefix, Kotlin/Swift use `\(expr)`. We chose `{expr}` (like Dart/Swift string interpolation) — no prefix required, braces are already familiar to DSL users. Escape `\{` and `\}` to emit literal braces. The lexer tokenizes the entire interpolated string as `InterpolatedString(Vec<String>)` where odd-indexed parts are expression source strings re-parsed by a sub-lexer/parser.
+
+2. **Triple-quote strings with `"""..."""`:** Matches Python's `"""` multi-line string syntax for DS audience familiarity. No interpolation inside triple-quote strings (by design — keeps the lexer simpler and avoids edge cases with newlines in embedded expressions).
+
+3. **`?` operator as postfix (not prefix):** Rust uses postfix `?` which is more readable when chained: `parse_int(s)?.to_float()?`. The `?` propagates `Err` or `None` via a new `Signal::PropagateErr` rather than a true early-return mechanism, since the interpreter processes everything in `eval_expr`. Functions that want to catch `PropagateErr` can wrap in a match; otherwise it bubbles up as a runtime error.
+
+4. **Named arguments with `name=value` syntax:** Python-style. Detection happens at the call site: the parser checks if the token after an identifier is `=` (not `==`). Positional and named args cannot be mixed in the same call. The interpreter reorders named args to match the parameter declaration order.
+
+5. **Parser error recovery with `synchronize()`:** Before v1.2.0, one syntax error stopped all parsing. Now `parse_program` catches errors and calls `synchronize()` which skips tokens until a top-level keyword (`fn`, `let`, `struct`, etc.) or semicolon. This reports all errors in one pass — better developer experience.
+
+6. **`panic`/`assert`/`assert_eq` as builtins not keywords:** Matches the "builtins not keywords" philosophy already established by `show`, `map`, `filter`. No grammar changes needed; they're just pre-registered `Value::Builtin` entries.
+
+---
+
 ## 2026-03-26: Distribution system — install like Python/Rust
 
 **Decision:** Make DSL-Lang installable with a single command on any OS, placing `dsl-lang` on PATH just like Python, Rust, and Node.js.

@@ -62,8 +62,8 @@ impl<'src> Lexer<'src> {
                 // Identifiers and keywords
                 'a'..='z' | 'A'..='Z' | '_' => self.lex_identifier(),
 
-                // Strings
-                '"' => self.lex_string()?,
+                // Strings (plain, triple-quote, or interpolated)
+                '"' => self.lex_string_or_triple()?,
 
                 // Operators and punctuation
                 '+' => { self.advance(); TokenKind::Plus }
@@ -136,6 +136,7 @@ impl<'src> Lexer<'src> {
                 }
                 ';' => { self.advance(); TokenKind::Semicolon }
                 '@' => { self.advance(); TokenKind::At }
+                '?' => { self.advance(); TokenKind::Question }
                 '|' => {
                     self.advance();
                     if self.peek() == Some('>') {
@@ -214,11 +215,76 @@ impl<'src> Lexer<'src> {
         TokenKind::from_keyword(text).unwrap_or_else(|| TokenKind::Identifier(text.to_string()))
     }
 
-    fn lex_string(&mut self) -> Result<TokenKind, LexError> {
+    /// Dispatcher: chooses triple-quote (`"""`) or regular string lexing.
+    fn lex_string_or_triple(&mut self) -> Result<TokenKind, LexError> {
         let start_line = self.line;
         let start_col = self.col;
-        self.advance(); // consume opening '"'
+        self.advance(); // consume first '"'
+
+        // Check for second '"'
+        if self.peek() == Some('"') {
+            self.advance(); // consume second '"'
+            // Third '"' → triple-quoted string
+            if self.peek() == Some('"') {
+                self.advance(); // consume third '"'
+                return self.lex_triple_string(start_line, start_col);
+            }
+            // Two quotes only → empty plain string
+            return Ok(TokenKind::String(String::new()));
+        }
+
+        // Regular string — check for interpolation
+        self.lex_string_body(start_line, start_col)
+    }
+
+    /// Lex a triple-quoted string `"""..."""`.  No interpolation, but newlines are literal.
+    fn lex_triple_string(&mut self, start_line: usize, start_col: usize) -> Result<TokenKind, LexError> {
         let mut value = String::new();
+        loop {
+            match self.peek() {
+                None => {
+                    return Err(LexError {
+                        message: "unterminated triple-quoted string".into(),
+                        line: start_line,
+                        col: start_col,
+                    });
+                }
+                Some('"') => {
+                    self.advance();
+                    if self.peek() == Some('"') {
+                        self.advance();
+                        if self.peek() == Some('"') {
+                            self.advance();
+                            break;
+                        }
+                        value.push('"');
+                        value.push('"');
+                    } else {
+                        value.push('"');
+                    }
+                }
+                Some('\n') => {
+                    self.advance();
+                    self.line += 1;
+                    self.col = 1;
+                    value.push('\n');
+                }
+                Some(c) => {
+                    self.advance();
+                    value.push(c);
+                }
+            }
+        }
+        Ok(TokenKind::String(value))
+    }
+
+    /// Lex a regular `"..."` string body (opening `"` already consumed).
+    /// Detects `{expr}` interpolations and returns `InterpolatedString` when found.
+    fn lex_string_body(&mut self, start_line: usize, start_col: usize) -> Result<TokenKind, LexError> {
+        let mut current_literal = String::new();
+        let mut parts: Vec<String> = Vec::new(); // alternating: literal, expr, literal, expr, …
+        let mut has_interpolation = false;
+
         loop {
             match self.peek() {
                 None => {
@@ -235,10 +301,14 @@ impl<'src> Lexer<'src> {
                 Some('\\') => {
                     self.advance();
                     match self.peek() {
-                        Some('n') => { self.advance(); value.push('\n'); }
-                        Some('t') => { self.advance(); value.push('\t'); }
-                        Some('\\') => { self.advance(); value.push('\\'); }
-                        Some('"') => { self.advance(); value.push('"'); }
+                        Some('n')  => { self.advance(); current_literal.push('\n'); }
+                        Some('t')  => { self.advance(); current_literal.push('\t'); }
+                        Some('\\') => { self.advance(); current_literal.push('\\'); }
+                        Some('"')  => { self.advance(); current_literal.push('"'); }
+                        Some('{')  => { self.advance(); current_literal.push('{'); }
+                        Some('}')  => { self.advance(); current_literal.push('}'); }
+                        Some('r')  => { self.advance(); current_literal.push('\r'); }
+                        Some('0')  => { self.advance(); current_literal.push('\0'); }
                         _ => {
                             return Err(LexError {
                                 message: "invalid escape sequence".into(),
@@ -248,13 +318,71 @@ impl<'src> Lexer<'src> {
                         }
                     }
                 }
+                Some('{') => {
+                    // Start of an interpolated expression `{expr}`
+                    self.advance(); // consume '{'
+                    has_interpolation = true;
+                    // Save current literal segment
+                    parts.push(std::mem::take(&mut current_literal));
+                    // Collect expression source until matching '}'
+                    let mut expr_src = String::new();
+                    let mut depth = 1usize;
+                    loop {
+                        match self.peek() {
+                            None => {
+                                return Err(LexError {
+                                    message: "unterminated interpolation in string".into(),
+                                    line: start_line,
+                                    col: start_col,
+                                });
+                            }
+                            Some('{') => {
+                                self.advance();
+                                depth += 1;
+                                expr_src.push('{');
+                            }
+                            Some('}') => {
+                                self.advance();
+                                depth -= 1;
+                                if depth == 0 { break; }
+                                expr_src.push('}');
+                            }
+                            Some('\n') => {
+                                self.advance();
+                                self.line += 1;
+                                self.col = 1;
+                                expr_src.push('\n');
+                            }
+                            Some(c) => {
+                                self.advance();
+                                expr_src.push(c);
+                            }
+                        }
+                    }
+                    parts.push(expr_src); // expression source as odd-indexed part
+                }
+                Some('\n') => {
+                    // Regular strings don't allow raw newlines (use \n or triple-quote)
+                    return Err(LexError {
+                        message: "unterminated string (use triple quotes for multi-line strings)".into(),
+                        line: start_line,
+                        col: start_col,
+                    });
+                }
                 Some(c) => {
                     self.advance();
-                    value.push(c);
+                    current_literal.push(c);
                 }
             }
         }
-        Ok(TokenKind::String(value))
+
+        if has_interpolation {
+            // Push final literal segment (may be empty)
+            parts.push(current_literal);
+            Ok(TokenKind::InterpolatedString(parts))
+        } else {
+            Ok(TokenKind::String(current_literal))
+        }
     }
 
     fn skip_whitespace_and_comments(&mut self) {

@@ -52,7 +52,7 @@ We are building **DSL-Lang**, a new programming language from scratch, designed 
 
 ---
 
-## Current Status (as of 2026-03-26)
+## Current Status (as of 2026-03-26, updated for v1.2.0)
 
 ### What's implemented
 
@@ -105,7 +105,14 @@ We are building **DSL-Lang**, a new programming language from scratch, designed 
 - Enhanced error messages: "Did you mean?" suggestions via Levenshtein distance, improved arity mismatch hints
 - Garbage collection in compiled mode: conservative mark-and-sweep GC via C runtime (`runtime/gc.c`), automatic for all heap allocations (strings, arrays)
 
-### Test count: 329 passing
+- **String interpolation**: `"Hello {name}!"` — expressions inside `{…}` evaluated at runtime
+- **Triple-quote strings**: `"""multi-line content"""` — newlines are literal
+- **`panic()` / `assert()` / `assert_eq()` builtins** — runtime assertions and panics
+- **`?` operator**: postfix propagation of `Err`/`None`; unwraps `Ok`/`Some`
+- **Named function arguments**: `foo(x=1, y=2)` — reordered to match parameter declaration order
+- **Parser error recovery**: collects all parse errors; `synchronize()` skips to next safe token boundary
+
+### Test count: 275 passing (interpreter suite) / 347 total across all modules
 
 ---
 
@@ -291,9 +298,10 @@ Run individual benchmarks with:
 14. ~~**Higher-order derivatives**~~ — Done. Nested `grad()` calls now work: `grad(fn(x) -> grad(fn(y) -> f(y), y), x)` computes second derivatives. Added `TapeOp::GradNode(point_idx, local_deriv)` which stores `d(grad)/d(point)` computed via central finite differences of the inner grad, allowing the outer backward pass to chain correctly. `trace_expr_on_tape` now handles `Expr::Grad`. 5 new tests (d²x³/dx²=6x, d²x²/dx²=2, d²sin/dx², d²exp/dx²). **Completes v0.5.0.**
 15. ~~**`@gpu` and `@simd` annotations**~~ — Done. Full annotation pipeline: `At` token in lexer, `parse_annotations()` in parser, `Annotation` enum + `annotations` field on `FnDecl` in AST, sema validation (unknown annotations error), interpreter CPU-fallback warning for `@gpu`, LLVM emits `vectorize-loops`/`prefer-vector-width` attributes for `@simd`. 6 new tests. **Completes v0.6.0.**
 16. ~~**Documentation generator**~~ — Done. `--doc` CLI flag emits Markdown or HTML documentation from `##` doc comments placed before `fn`/`struct`/`enum` declarations. `src/doc/mod.rs` implements `generate_markdown()`, `generate_html()`, and lightweight `md_to_html()` with no external deps. Formatter preserves `##` comments. 7 new tests (324 total). **Completes v1.0.0.**
-17. **GPU/NVPTX real kernel dispatch** — In Progress (branch: `feature/gpu-nvptx`). `emit_ptx()` emits PTX assembly from `@gpu`-annotated functions via NVPTX LLVM backend. `compile_to_binary()` auto-emits `.ptx` alongside native binary. `--emit-ptx <file>` CLI flag added. `nvvm.annotations` metadata marks CUDA entry points. `DSL_GPU_ARCH` / `DSL_GPU_PTX_FEATURES` env vars for architecture targeting. Module bitcode round-trip for GPU module isolation. **Completes v0.7.0.**
-18. ~~**CUDA driver dispatch**~~ — Done. `runtime/cuda_launch.c` shim dynamically loads `libcuda.so` at runtime (zero CUDA SDK at compile time). `emit_cuda_dispatch_wrapper()` generates LLVM IR wrappers that try CUDA first, fall back to CPU impl. Temp-file stub prevents linker errors on non-CUDA builds. 5 new tests (329 total). **Completes v0.7.1.**
+17. ~~**GPU/NVPTX real kernel dispatch**~~ — Done. `emit_ptx()` emits PTX assembly from `@gpu`-annotated functions via NVPTX LLVM backend. `compile_to_binary()` auto-emits `.ptx` alongside native binary. `--emit-ptx <file>` CLI flag added. **Completes v0.7.0.**
+18. ~~**CUDA driver dispatch**~~ — Done. `runtime/cuda_launch.c` shim dynamically loads `libcuda.so` at runtime (zero CUDA SDK at compile time). `emit_cuda_dispatch_wrapper()` generates LLVM IR wrappers that try CUDA first, fall back to CPU impl. Temp-file stub prevents linker errors on non-CUDA builds. 5 new tests. **Completes v0.7.1.**
 19. ~~**Distribution (v1.1.0)**~~ — Done. Homebrew tap formula (`installer/homebrew/dsl-lang.rb`), Winget manifest (`installer/winget/DSLLang.DSLLang.yaml`), Chocolatey package (`installer/chocolatey/`). All `YOUR_ORG` placeholders replaced with `samantsagar/dsl_language`. Release workflow auto-patches SHA256 checksums into manifests. CI runs on `feature/**` branches. **Completes v1.1.0.**
+20. ~~**Language polish (v1.2.0)**~~ — Done (branch: `feature/v1.2.0-language-polish`). String interpolation (`"Hello {name}!"`), triple-quote strings (`"""..."""`), `panic()`/`assert()`/`assert_eq()` builtins, `?` operator for Result/Option propagation, named function arguments (`foo(x=1, y=2)`), parser error recovery (multi-error collection). 18 new tests (275 interpreter suite). **Completes v1.2.0 core.**
 
 ---
 

@@ -348,10 +348,17 @@ impl Formatter {
                 s
             }
 
-            Expr::Call { callee, args, .. } => {
+            Expr::Call { callee, args, named_args, .. } => {
                 let callee_s = self.fmt_expr_string(callee);
-                let arg_strs: Vec<String> = args.iter().map(|a| self.fmt_expr_string(a)).collect();
-                format!("{}({})", callee_s, arg_strs.join(", "))
+                if !named_args.is_empty() {
+                    let arg_strs: Vec<String> = named_args.iter()
+                        .map(|(n, e)| format!("{}={}", n, self.fmt_expr_string(e)))
+                        .collect();
+                    format!("{}({})", callee_s, arg_strs.join(", "))
+                } else {
+                    let arg_strs: Vec<String> = args.iter().map(|a| self.fmt_expr_string(a)).collect();
+                    format!("{}({})", callee_s, arg_strs.join(", "))
+                }
             }
 
             Expr::Lambda { params, body, .. } => {
@@ -370,10 +377,17 @@ impl Formatter {
                 format!("{}.{}", obj, field)
             }
 
-            Expr::MethodCall { object, method, args, .. } => {
+            Expr::MethodCall { object, method, args, named_args, .. } => {
                 let obj = self.fmt_expr_string(object);
-                let arg_strs: Vec<String> = args.iter().map(|a| self.fmt_expr_string(a)).collect();
-                format!("{}.{}({})", obj, method, arg_strs.join(", "))
+                if !named_args.is_empty() {
+                    let arg_strs: Vec<String> = named_args.iter()
+                        .map(|(n, e)| format!("{}={}", n, self.fmt_expr_string(e)))
+                        .collect();
+                    format!("{}.{}({})", obj, method, arg_strs.join(", "))
+                } else {
+                    let arg_strs: Vec<String> = args.iter().map(|a| self.fmt_expr_string(a)).collect();
+                    format!("{}.{}({})", obj, method, arg_strs.join(", "))
+                }
             }
 
             Expr::Index { object, index, .. } => {
@@ -421,6 +435,29 @@ impl Formatter {
                 let p = self.fmt_expr_string(point);
                 format!("grad({}, {})", f, p)
             }
+
+            Expr::StringInterpolation { parts, .. } => {
+                let mut s = String::from("\"");
+                for part in parts {
+                    match part {
+                        crate::ast::InterpolationPart::Literal(lit) => {
+                            s.push_str(&lit.replace('\\', "\\\\").replace('"', "\\\""));
+                        }
+                        crate::ast::InterpolationPart::Expr(e) => {
+                            s.push('{');
+                            s.push_str(&self.fmt_expr_string(e));
+                            s.push('}');
+                        }
+                    }
+                }
+                s.push('"');
+                s
+            }
+
+            Expr::Try { expr, .. } => {
+                format!("{}?", self.fmt_expr_string(expr))
+            }
+
             Expr::TensorIndex { object, axes, .. } => {
                 let obj_s = self.fmt_expr_string(object);
                 let axes_s: Vec<String> = axes.iter().map(|ax| match ax {

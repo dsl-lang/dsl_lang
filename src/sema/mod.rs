@@ -94,6 +94,9 @@ impl Analyzer {
     fn register_builtins(&mut self) {
         let builtins = vec![
             ("show", Some(1)),     // variadic-ish but at least 1
+            ("panic", None),       // 0 or more args
+            ("assert", None),      // 1 or 2 args
+            ("assert_eq", None),   // 2 or 3 args
             ("len", Some(1)),
             ("push", Some(2)),
             ("range", None),       // 1 or 2 args
@@ -395,24 +398,28 @@ impl Analyzer {
                 }
             }
 
-            Expr::Call { callee, args, span } => {
+            Expr::Call { callee, args, named_args, span } => {
                 self.analyze_expr(callee);
                 for arg in args {
                     self.analyze_expr(arg);
                 }
+                for (_, val_expr) in named_args {
+                    self.analyze_expr(val_expr);
+                }
 
-                // Arity check for known functions
+                // Arity check for known functions (skip when named args are used — order enforced at runtime)
+                let effective_arg_count = if named_args.is_empty() { args.len() } else { named_args.len() };
                 if let Expr::Ident(name, _) = callee.as_ref() {
                     if let Some(sym) = self.resolve(name) {
                         match &sym.kind {
                             SymbolKind::Function { arity } => {
-                                if args.len() != *arity {
-                                    let hint = arity_hint(*arity, args.len());
+                                if effective_arg_count != *arity {
+                                    let hint = arity_hint(*arity, effective_arg_count);
                                     self.error(SemaError {
                                         message: format!(
                                             "'{}' expects {} argument{}, got {}{}",
                                             name, arity, if *arity == 1 { "" } else { "s" },
-                                            args.len(), hint
+                                            effective_arg_count, hint
                                         ),
                                         span: span.clone(),
                                         kind: ErrorKind::ArityMismatch,
@@ -420,14 +427,15 @@ impl Analyzer {
                                 }
                             }
                             SymbolKind::Builtin { arity: Some(arity) } => {
-                                // show() is special — accepts any number of args
-                                if name != "show" && args.len() != *arity {
-                                    let hint = arity_hint(*arity, args.len());
+                                // show(), panic(), assert(), assert_eq() are variadic
+                                let variadic = ["show", "panic", "assert", "assert_eq"];
+                                if !variadic.contains(&name.as_str()) && effective_arg_count != *arity {
+                                    let hint = arity_hint(*arity, effective_arg_count);
                                     self.error(SemaError {
                                         message: format!(
                                             "'{}' expects {} argument{}, got {}{}",
                                             name, arity, if *arity == 1 { "" } else { "s" },
-                                            args.len(), hint
+                                            effective_arg_count, hint
                                         ),
                                         span: span.clone(),
                                         kind: ErrorKind::ArityMismatch,
@@ -456,10 +464,13 @@ impl Analyzer {
                 self.analyze_expr(object);
             }
 
-            Expr::MethodCall { object, args, .. } => {
+            Expr::MethodCall { object, args, named_args, .. } => {
                 self.analyze_expr(object);
                 for arg in args {
                     self.analyze_expr(arg);
+                }
+                for (_, val_expr) in named_args {
+                    self.analyze_expr(val_expr);
                 }
             }
 
@@ -546,6 +557,18 @@ impl Analyzer {
                         }
                     }
                 }
+            }
+
+            Expr::StringInterpolation { parts, .. } => {
+                for part in parts {
+                    if let crate::ast::InterpolationPart::Expr(e) = part {
+                        self.analyze_expr(e);
+                    }
+                }
+            }
+
+            Expr::Try { expr, .. } => {
+                self.analyze_expr(expr);
             }
         }
     }

@@ -27,12 +27,53 @@ impl Parser {
         Self { tokens, pos: 0 }
     }
 
+    /// Parse the full program, collecting all parse errors rather than stopping at first.
+    /// Returns `Err` containing all errors joined if any item fails to parse.
     pub fn parse_program(&mut self) -> ParseResult<Program> {
         let mut items = Vec::new();
+        let mut errors: Vec<ParseError> = Vec::new();
+
         while !self.is_at_end() {
-            items.push(self.parse_item()?);
+            match self.parse_item() {
+                Ok(item) => items.push(item),
+                Err(e) => {
+                    errors.push(e);
+                    // Synchronize: skip tokens until we reach a likely statement boundary
+                    self.synchronize();
+                }
+            }
         }
-        Ok(Program { items })
+
+        if errors.is_empty() {
+            Ok(Program { items })
+        } else {
+            // Return the first error (other errors captured in message)
+            let msgs: Vec<String> = errors.iter().map(|e| e.to_string()).collect();
+            Err(ParseError {
+                message: msgs.join("\n"),
+                span: errors[0].span.clone(),
+            })
+        }
+    }
+
+    /// Skip tokens after a parse error until a safe recovery point.
+    /// Safe points: start of a new top-level item (fn, let, struct, etc.) or EOF.
+    fn synchronize(&mut self) {
+        while !self.is_at_end() {
+            // Stop before any top-level keyword that starts a new item
+            match self.peek_kind() {
+                TokenKind::Fn | TokenKind::Let | TokenKind::Struct | TokenKind::Enum
+                | TokenKind::Impl | TokenKind::Trait | TokenKind::Import | TokenKind::At
+                | TokenKind::DocComment(_) => return,
+                _ => {}
+            }
+            // Also stop after a semicolon (end of statement)
+            if *self.peek_kind() == TokenKind::Semicolon {
+                self.advance();
+                return;
+            }
+            self.advance();
+        }
     }
 
     // ─── Items ──────────────────────────────────────────────────────────
@@ -534,9 +575,13 @@ impl Parser {
             match self.peek_kind() {
                 TokenKind::LParen => {
                     let span = self.advance().span;
-                    let args = self.parse_args()?;
+                    let (args, named_args) = self.parse_call_args()?;
                     self.expect(TokenKind::RParen)?;
-                    expr = Expr::Call { callee: Box::new(expr), args, span };
+                    expr = Expr::Call { callee: Box::new(expr), args, named_args, span };
+                }
+                TokenKind::Question => {
+                    let span = self.advance().span;
+                    expr = Expr::Try { expr: Box::new(expr), span };
                 }
                 TokenKind::LBracket => {
                     let span = self.advance().span;
@@ -568,12 +613,13 @@ impl Parser {
                     let field = self.expect_identifier()?;
                     if self.check(&TokenKind::LParen) {
                         let span = self.advance().span;
-                        let args = self.parse_args()?;
+                        let (args, named_args) = self.parse_call_args()?;
                         self.expect(TokenKind::RParen)?;
                         expr = Expr::MethodCall {
                             object: Box::new(expr),
                             method: field,
                             args,
+                            named_args,
                             span,
                         };
                     } else {
@@ -601,6 +647,32 @@ impl Parser {
             TokenKind::String(s) => {
                 let span = self.advance().span;
                 Ok(Expr::StringLiteral(s, span))
+            }
+            TokenKind::InterpolatedString(raw_parts) => {
+                let span = self.advance().span;
+                // raw_parts: [literal, expr_src, literal, expr_src, ..., literal]
+                // Odd-indexed parts are expression source text that needs to be parsed.
+                let mut parts: Vec<InterpolationPart> = Vec::new();
+                for (i, part) in raw_parts.iter().enumerate() {
+                    if i % 2 == 0 {
+                        parts.push(InterpolationPart::Literal(part.clone()));
+                    } else {
+                        // Parse the expression source
+                        let sub_tokens = crate::lexer::Lexer::new(part).tokenize()
+                            .map_err(|e| ParseError {
+                                message: format!("in string interpolation `{{{}}}`​: {}", part, e),
+                                span: span.clone(),
+                            })?;
+                        let mut sub_parser = Parser::new(sub_tokens);
+                        let sub_expr = sub_parser.parse_expr()
+                            .map_err(|e| ParseError {
+                                message: format!("in string interpolation `{{{}}}`​: {}", part, e.message),
+                                span: span.clone(),
+                            })?;
+                        parts.push(InterpolationPart::Expr(sub_expr));
+                    }
+                }
+                Ok(Expr::StringInterpolation { parts, span })
             }
             TokenKind::True => {
                 let span = self.advance().span;
@@ -793,6 +865,50 @@ impl Parser {
         }
     }
 
+    /// Parse function call arguments.
+    /// Supports both positional `foo(a, b)` and named `foo(x=1, y=2)`.
+    /// Returns `(positional_args, named_args)`.
+    fn parse_call_args(&mut self) -> ParseResult<(Vec<Expr>, Vec<(String, Expr)>)> {
+        let mut positional: Vec<Expr> = Vec::new();
+        let mut named: Vec<(String, Expr)> = Vec::new();
+
+        if self.check(&TokenKind::RParen) {
+            return Ok((positional, named));
+        }
+
+        loop {
+            // Check for `name=expr` (named argument) — peek ahead
+            let is_named = matches!(self.peek_kind(), TokenKind::Identifier(_))
+                && self.peek_next_is_equal();
+
+            if is_named {
+                let name = self.expect_identifier()?;
+                self.expect(TokenKind::Equal)?;
+                let val = self.parse_expr()?;
+                named.push((name, val));
+            } else {
+                if !named.is_empty() {
+                    return Err(ParseError {
+                        message: "positional argument cannot follow named argument".to_string(),
+                        span: self.current_span(),
+                    });
+                }
+                positional.push(self.parse_expr()?);
+            }
+
+            if self.check(&TokenKind::Comma) {
+                self.advance();
+                if self.check(&TokenKind::RParen) { break; }
+            } else {
+                break;
+            }
+        }
+
+        Ok((positional, named))
+    }
+
+    /// Legacy helper for simple positional-only argument lists.
+    #[allow(dead_code)]
     fn parse_args(&mut self) -> ParseResult<Vec<Expr>> {
         let mut args = Vec::new();
         if !self.check(&TokenKind::RParen) {
@@ -804,6 +920,19 @@ impl Parser {
             }
         }
         Ok(args)
+    }
+
+    /// Returns true if the next token after the current identifier is `=` (not `==`).
+    fn peek_next_is_equal(&self) -> bool {
+        // pos is at the identifier; pos+1 should be `=` and pos+2 should NOT be `=`
+        if self.pos + 1 >= self.tokens.len() { return false; }
+        let next = &self.tokens[self.pos + 1];
+        if next.kind != TokenKind::Equal { return false; }
+        // Make sure it's not `==`
+        if self.pos + 2 < self.tokens.len() {
+            if self.tokens[self.pos + 2].kind == TokenKind::Equal { return false; }
+        }
+        true
     }
 
     /// Parse one axis specifier inside `[...]`:

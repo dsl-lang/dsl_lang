@@ -7,6 +7,38 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [Unreleased] — v1.2.0 Language Polish
+
+### Added
+
+**String interpolation** — `"Hello {name}!"`
+- Any expression can be embedded inside `{…}` in a string literal
+- Multiple placeholders supported: `"{a} + {b} = {a + b}"`
+
+**Triple-quote strings** — `"""multi-line content"""`
+- Newlines are literal; no escape sequences needed
+
+**`panic()` builtin** — `panic("message")` raises a runtime error
+
+**`assert()` / `assert_eq()` builtins**
+- `assert(condition)` / `assert(condition, "message")`
+- `assert_eq(a, b)` / `assert_eq(a, b, "message")`
+
+**`?` operator** — `expr?` unwraps `Ok`/`Some`, propagates `Err`/`None`
+
+**Named function arguments** — `foo(x=1, y=2)` (order-independent)
+
+**Parser error recovery** — collects all parse errors instead of stopping at first
+
+**Additional escape sequences**: `\r`, `\0`, `\{`, `\}` in strings
+
+### Changed
+- `Expr::Call` / `Expr::MethodCall` gain `named_args` field
+- `Signal` enum gains `PropagateErr(Value)` for `?` propagation
+- 275 tests (18 new)
+
+---
+
 ## [Unreleased] — v1.1.0 Distribution
 
 ### Added

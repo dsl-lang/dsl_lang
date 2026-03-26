@@ -1,6 +1,6 @@
 # DSL-Lang Product Roadmap
 
-**Last updated:** 2026-03-26 (v1.0.0 complete — documentation generator; all milestones done)
+**Last updated:** 2026-03-26 (v1.2.0 in progress — language polish)
 
 ---
 
@@ -200,6 +200,27 @@ DSL-Lang aims to be the **go-to language for data science and machine learning**
 | Auto-patch SHA256 checksums in manifests from release workflow | **Done** |
 | Replace `YOUR_ORG` placeholders with real repo URLs across all install files | **Done** |
 | Automatic checksum generation + verification | **Done** |
+
+---
+
+### v1.2.0 — Language Polish
+
+**Status:** In Progress
+**Target:** Q3 2026
+
+| Feature | Status |
+|---|---|
+| String interpolation (`"Hello {name}!"`) | **Done** |
+| Triple-quote multi-line strings (`"""..."""`) | **Done** |
+| `panic()` builtin | **Done** |
+| `assert()` / `assert_eq()` builtins | **Done** |
+| `?` operator — propagate `Err`/`None` upward | **Done** |
+| Named function arguments (`foo(x=1, y=2)`) | **Done** |
+| Parser error recovery — collect all parse errors | **Done** |
+| Additional escape sequences (`\r`, `\0`, `\{`, `\}`) | **Done** |
+| Type system completeness (trait bounds, associated types) | Planned |
+| `core.nn` neural network layer module | Planned |
+| `core.optim` gradient-descent optimizer module | Planned |
 
 ---
 

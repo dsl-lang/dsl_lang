@@ -809,9 +809,13 @@ impl InferCtx {
                 result_ty
             }
 
-            Expr::Call { callee, args, span } => {
+            Expr::Call { callee, args, named_args, span } => {
                 let callee_ty = self.infer_expr(callee);
-                let arg_tys: Vec<Ty> = args.iter().map(|a| self.infer_expr(a)).collect();
+                let arg_tys: Vec<Ty> = if named_args.is_empty() {
+                    args.iter().map(|a| self.infer_expr(a)).collect()
+                } else {
+                    named_args.iter().map(|(_, e)| self.infer_expr(e)).collect()
+                };
                 let ret_ty = self.gen.fresh();
 
                 let expected_fn = Ty::Fn(arg_tys, Box::new(ret_ty.clone()));
@@ -987,9 +991,13 @@ impl InferCtx {
                 self.gen.fresh()
             }
 
-            Expr::MethodCall { object, method, args, span } => {
+            Expr::MethodCall { object, method, args, named_args, span } => {
                 let obj_ty = self.infer_expr(object);
-                let arg_tys: Vec<Ty> = args.iter().map(|a| self.infer_expr(a)).collect();
+                let arg_tys: Vec<Ty> = if named_args.is_empty() {
+                    args.iter().map(|a| self.infer_expr(a)).collect()
+                } else {
+                    named_args.iter().map(|(_, e)| self.infer_expr(e)).collect()
+                };
                 let resolved = self.subst.apply(&obj_ty);
                 if let Ty::Named(ref struct_name) = resolved {
                     let key = format!("{}::{}", struct_name, method);
@@ -1058,6 +1066,21 @@ impl InferCtx {
             Expr::Grad { func, point, .. } => {
                 self.infer_expr(func);
                 self.infer_expr(point)
+            }
+
+            Expr::StringInterpolation { parts, .. } => {
+                for part in parts {
+                    if let crate::ast::InterpolationPart::Expr(e) = part {
+                        self.infer_expr(e);
+                    }
+                }
+                Ty::Named("string".to_string())
+            }
+
+            Expr::Try { expr, .. } => {
+                self.infer_expr(expr);
+                // ? operator unwraps Result/Option — return a fresh type variable
+                self.gen.fresh()
             }
         }
     }
@@ -1250,7 +1273,8 @@ fn get_expr_span(expr: &Expr) -> Span {
         | Expr::Index { span, .. } | Expr::Pipeline { span, .. }
         | Expr::Assign { span, .. } | Expr::StructLiteral { span, .. }
         | Expr::EnumVariant { span, .. } | Expr::Grad { span, .. }
-        | Expr::TensorIndex { span, .. } => span.clone(),
+        | Expr::TensorIndex { span, .. }
+        | Expr::StringInterpolation { span, .. } | Expr::Try { span, .. } => span.clone(),
         Expr::Block(block) => block.span.clone(),
     }
 }
