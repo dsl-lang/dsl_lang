@@ -4386,7 +4386,8 @@ impl Interpreter {
                         _ => return Err(self.err("path_join() all args must be strings".into())),
                     }
                 }
-                Ok(Value::String(p.to_string_lossy().into_owned()))
+                // Always use forward slashes for cross-platform consistency
+                Ok(Value::String(p.to_string_lossy().replace('\\', "/")))
             }
             "path_dirname" => {
                 if args.len() != 1 { return Err(self.err(format!("path_dirname() takes 1 argument, got {}", args.len()))); }
@@ -7383,8 +7384,9 @@ mod tests {
 
     #[test]
     fn test_path_join_basic() {
-        let v = eval("path_join(\"/tmp\", \"test.csv\")");
-        assert_eq!(v, Value::String("/tmp/test.csv".to_string()));
+        // Use a path that is valid on all platforms and always uses forward slashes
+        let v = eval("path_join(\"some\", \"test.csv\")");
+        assert_eq!(v, Value::String("some/test.csv".to_string()));
     }
 
     #[test]
@@ -7413,12 +7415,17 @@ mod tests {
 
     #[test]
     fn test_file_write_read_delete() {
-        let v = eval(r#"
-            file_write("/tmp/dsl_test_io.txt", "hello world")
-            let content = file_read("/tmp/dsl_test_io.txt")
-            file_delete("/tmp/dsl_test_io.txt")
+        // Use the OS temp dir so this works on Windows, Linux, and macOS
+        let tmp = std::env::temp_dir();
+        let path = tmp.join("dsl_test_io.txt");
+        let path_str = path.to_string_lossy().replace('\\', "/");
+        let src = format!(r#"
+            file_write("{p}", "hello world")
+            let content = file_read("{p}")
+            file_delete("{p}")
             content
-        "#);
+        "#, p = path_str);
+        let v = eval(&src);
         assert_eq!(v, Value::String("hello world".to_string()));
     }
 
@@ -7439,7 +7446,11 @@ mod tests {
 
     #[test]
     fn test_path_is_dir_true() {
-        let v = eval("path_is_dir(\"/tmp\")");
+        // Use the OS temp dir — guaranteed to exist on all platforms
+        let tmp = std::env::temp_dir();
+        let path_str = tmp.to_string_lossy().replace('\\', "/");
+        let src = format!("path_is_dir(\"{}\")", path_str);
+        let v = eval(&src);
         assert_eq!(v, Value::Bool(true));
     }
 
