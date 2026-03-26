@@ -11,6 +11,84 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+**Homebrew tap formula** (`installer/homebrew/dsl-lang.rb`)
+- `brew tap samantsagar/tap && brew install dsl-lang`
+- Multi-arch: Apple Silicon, macOS Intel, Linux ARM64, Linux x86_64
+- Includes `caveats` section with quick-start instructions and `test` block for CI smoke testing
+- SHA256 placeholders auto-patched by release workflow
+
+**Winget manifest** (`installer/winget/DSLLang.DSLLang.yaml`)
+- `winget install DSLLang.DSLLang`
+- MSIX-compatible metadata, install switches `/S` for silent mode
+- SHA256 and version auto-patched by release workflow
+
+**Chocolatey package** (`installer/chocolatey/`)
+- `choco install dsl-lang`
+- `dsl-lang.nuspec` + `tools/chocolateyInstall.ps1` + `tools/chocolateyUninstall.ps1`
+- Downloads Windows zip from GitHub Releases, shimmed onto PATH automatically
+- SHA256 auto-patched by release workflow
+
+**Release workflow — manifest auto-patch step**
+- After generating `checksums.txt`, a new workflow step patches all `FILL_IN_SHA256_*` placeholders in Homebrew, Winget, and Chocolatey files with real SHA256 hashes for this release
+- Patched Homebrew formula and Winget manifest uploaded as release artifacts
+
+### Fixed
+
+- Replaced all `YOUR_ORG/dsl-lang` placeholders in `install/install.sh`, `install/install.ps1`, `installer/windows/setup.nsi`, and `.github/workflows/release.yml` with the real repo URL `samantsagar/dsl_language`
+- CI workflow (`ci.yml`) now also runs on `feature/**` branches; full build now verifies `dsl-lang --version` after tests
+
+---
+
+## [Unreleased] — v0.7.1 CUDA Driver Dispatch
+
+### Added
+
+**`runtime/cuda_launch.c` — zero-SDK CUDA launch shim**
+- Implements `dsl_cuda_launch_f64(ptx_path, kernel_name, host_in, host_out, n)` — loads and runs a GPU kernel without requiring the CUDA SDK at compile time
+- Dynamically loads `libcuda.so` / `nvcuda.dll` at runtime via `dlopen`/`LoadLibrary`; returns 1 (CPU fallback) when CUDA is not installed
+- Full CUDA Driver API flow: `cuInit` → `cuCtxCreate` → `cuModuleLoadData` (JIT from PTX) → `cuModuleGetFunction` → `cuMemAlloc` + `cuMemcpyHtoD` → `cuLaunchKernel` → `cuCtxSynchronize` → `cuMemcpyDtoH`
+- 1-D grid/block dispatch: 256 threads per block; grid = ⌈n/256⌉
+- Stub fallback: if `runtime/cuda_launch.c` is not found during linking (stripped install), a minimal stub (`return 1`) is auto-generated so the linker never fails
+
+**CUDA dispatch wrappers in LLVM codegen**
+- `emit_cuda_dispatch_wrapper(name, ptx_path)`: generates an LLVM IR dispatch wrapper for each `@gpu`-annotated function
+  - Renames the original CPU body to `<name>__cpu_impl`
+  - Generates a new public `<name>` that calls `dsl_cuda_launch_f64` first, falls back to `<name>__cpu_impl` on failure
+  - PTX path (`dsl_program.ptx`) is embedded as a compile-time string constant
+- `compile_program()` third pass: automatically calls `emit_cuda_dispatch_wrapper` for every GPU kernel after the function bodies are compiled
+- `find_cuda_launch_runtime()`: locates `runtime/cuda_launch.c` relative to CWD or binary; falls back to temp-file stub
+
+### Tests
+- 5 new LLVM codegen tests: `test_llvm_gpu_kernel_tracked`, `test_llvm_gpu_cpu_dispatch_wrapper_generated`, `test_llvm_gpu_fallback_cpu_result_correct`, `test_llvm_gpu_multiple_kernels`, `test_llvm_gpu_annotation_does_not_break_non_gpu_fns`
+- Total: **329 tests** (was 324)
+
+---
+
+## [Unreleased] — v0.7.0 GPU/NVPTX Real Kernel Dispatch
+
+### Added
+
+**Real PTX emission for `@gpu`-annotated functions**
+- `emit_ptx()` method on LLVM `Compiler`: compiles all `@gpu`-annotated functions to PTX assembly via the NVPTX LLVM backend (`nvptx64-nvidia-cuda` target triple)
+- `compile_gpu_kernels()`: writes a `.ptx` file alongside the native binary; called automatically by `compile_to_binary()` when GPU kernels are present
+- `--emit-ptx <file>` CLI flag: prints PTX assembly to stdout for inspection/debugging; requires `--features llvm`
+- `nvvm.annotations` global metadata: marks kernel entry points so the CUDA driver can load and execute them (`!{fn_ref, metadata !"kernel", i32 1}`)
+- Module bitcode round-trip: GPU module is cloned from the host module via `write_bitcode_to_memory()` + `create_module_from_ir()`, keeping host compilation unaffected
+- `DSL_GPU_ARCH` environment variable: override GPU architecture (default `sm_80` — NVIDIA Ampere)
+- `DSL_GPU_PTX_FEATURES` environment variable: override PTX ISA version (default `+ptx70`)
+- `gpu_available()` utility: detects NVIDIA GPU via `nvidia-smi` (Linux/Windows) or `system_profiler` (macOS Metal check)
+
+### Changed
+
+- `compile_to_binary()`: now automatically emits a `.ptx` file when `@gpu`-annotated functions are present; PTX emission failure is non-fatal (prints a warning)
+- `build.rs`: adds `/opt/homebrew/lib` and `/opt/homebrew/opt/zstd/lib` to linker search paths on macOS when `LLVM_SYS_180_PREFIX` is set, fixing `zstd` link errors
+
+---
+
+## [Unreleased] — v1.1.0 Distribution
+
+### Added
+
 **`dsl-lang --version` / `-V` flag**
 - Prints `dsl-lang 1.0.0` and exits cleanly (version read from `Cargo.toml` at compile time via `env!("CARGO_PKG_VERSION")`)
 - All three previously hardcoded `"v0.1.0"` strings in REPL banner, `--help`, and title now use `env!("CARGO_PKG_VERSION")` — a single source of truth

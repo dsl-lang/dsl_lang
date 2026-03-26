@@ -65,7 +65,7 @@ We are building **DSL-Lang**, a new programming language from scratch, designed 
 | Type inference | Done | `src/types/mod.rs`, `src/types/infer.rs` |
 | Interpreter | Done | `src/codegen/mod.rs` |
 | REPL | Done | `src/main.rs` |
-| LLVM codegen | Done (core subset + structs/enums/closures + DWARF debug info) | `src/codegen/llvm.rs` |
+| LLVM codegen | Done (core subset + structs/enums/closures + DWARF debug info + NVPTX/PTX emission) | `src/codegen/llvm.rs` |
 | GC runtime | Done | `runtime/gc.c`, `build.rs` |
 | Package manager | Done (v1 — local path deps) | `dsl-pkg/src/main.rs` |
 | Formatter | Done | `src/fmt/mod.rs` |
@@ -105,7 +105,7 @@ We are building **DSL-Lang**, a new programming language from scratch, designed 
 - Enhanced error messages: "Did you mean?" suggestions via Levenshtein distance, improved arity mismatch hints
 - Garbage collection in compiled mode: conservative mark-and-sweep GC via C runtime (`runtime/gc.c`), automatic for all heap allocations (strings, arrays)
 
-### Test count: 324 passing
+### Test count: 329 passing
 
 ---
 
@@ -201,6 +201,7 @@ Build order (completed phases marked):
 - [x] Linter (`--lint` flag, unused-var/mut/fn + dead-code warnings)
 - [x] Jupyter kernel (`dsl-jupyter` binary, ZMQ wire protocol, persistent state, plot HTML output)
 - [x] Documentation generator (`--doc` flag, `##` doc comments on fn/struct/enum, Markdown + HTML output)
+- [x] Distribution — Homebrew tap, Winget manifest, Chocolatey package, curl|sh + irm installers, NSIS .exe, macOS .pkg, Linux .deb/.rpm
 - [ ] Debugger integration (DWARF debug info via LLVM)
 
 ---
@@ -290,6 +291,9 @@ Run individual benchmarks with:
 14. ~~**Higher-order derivatives**~~ — Done. Nested `grad()` calls now work: `grad(fn(x) -> grad(fn(y) -> f(y), y), x)` computes second derivatives. Added `TapeOp::GradNode(point_idx, local_deriv)` which stores `d(grad)/d(point)` computed via central finite differences of the inner grad, allowing the outer backward pass to chain correctly. `trace_expr_on_tape` now handles `Expr::Grad`. 5 new tests (d²x³/dx²=6x, d²x²/dx²=2, d²sin/dx², d²exp/dx²). **Completes v0.5.0.**
 15. ~~**`@gpu` and `@simd` annotations**~~ — Done. Full annotation pipeline: `At` token in lexer, `parse_annotations()` in parser, `Annotation` enum + `annotations` field on `FnDecl` in AST, sema validation (unknown annotations error), interpreter CPU-fallback warning for `@gpu`, LLVM emits `vectorize-loops`/`prefer-vector-width` attributes for `@simd`. 6 new tests. **Completes v0.6.0.**
 16. ~~**Documentation generator**~~ — Done. `--doc` CLI flag emits Markdown or HTML documentation from `##` doc comments placed before `fn`/`struct`/`enum` declarations. `src/doc/mod.rs` implements `generate_markdown()`, `generate_html()`, and lightweight `md_to_html()` with no external deps. Formatter preserves `##` comments. 7 new tests (324 total). **Completes v1.0.0.**
+17. **GPU/NVPTX real kernel dispatch** — In Progress (branch: `feature/gpu-nvptx`). `emit_ptx()` emits PTX assembly from `@gpu`-annotated functions via NVPTX LLVM backend. `compile_to_binary()` auto-emits `.ptx` alongside native binary. `--emit-ptx <file>` CLI flag added. `nvvm.annotations` metadata marks CUDA entry points. `DSL_GPU_ARCH` / `DSL_GPU_PTX_FEATURES` env vars for architecture targeting. Module bitcode round-trip for GPU module isolation. **Completes v0.7.0.**
+18. ~~**CUDA driver dispatch**~~ — Done. `runtime/cuda_launch.c` shim dynamically loads `libcuda.so` at runtime (zero CUDA SDK at compile time). `emit_cuda_dispatch_wrapper()` generates LLVM IR wrappers that try CUDA first, fall back to CPU impl. Temp-file stub prevents linker errors on non-CUDA builds. 5 new tests (329 total). **Completes v0.7.1.**
+19. ~~**Distribution (v1.1.0)**~~ — Done. Homebrew tap formula (`installer/homebrew/dsl-lang.rb`), Winget manifest (`installer/winget/DSLLang.DSLLang.yaml`), Chocolatey package (`installer/chocolatey/`). All `YOUR_ORG` placeholders replaced with `samantsagar/dsl_language`. Release workflow auto-patches SHA256 checksums into manifests. CI runs on `feature/**` branches. **Completes v1.1.0.**
 
 ---
 

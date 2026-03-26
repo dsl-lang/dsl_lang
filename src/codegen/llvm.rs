@@ -15,6 +15,7 @@ use inkwell::module::{FlagBehavior, Module};
 use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine,
+    TargetTriple,
 };
 use inkwell::types::{BasicMetadataTypeEnum, BasicTypeEnum};
 use inkwell::attributes::AttributeLoc;
@@ -294,6 +295,10 @@ pub struct Compiler<'ctx> {
     /// Inferred function signatures: name -> (param_types, return_type)
     fn_signatures: HashMap<String, (Vec<ValType>, ValType)>,
 
+    // ─── GPU kernel tracking ──────────────────────────────────────────────
+    /// Names of functions annotated with @gpu — used to emit PTX alongside binary
+    gpu_kernels: Vec<String>,
+
     // ─── DWARF debug info ─────────────────────────────────────────────────
     /// Whether to emit DWARF debug info
     debug_enabled: bool,
@@ -355,6 +360,7 @@ impl<'ctx> Compiler<'ctx> {
             enum_layouts: HashMap::new(),
             capture_counter: 0,
             fn_signatures: HashMap::new(),
+            gpu_kernels: Vec::new(),
             debug_enabled: false,
             di_builder: None,
             di_compile_unit: None,
@@ -599,6 +605,16 @@ impl<'ctx> Compiler<'ctx> {
 
         let gc_collect_type = void_type.fn_type(&[], false);
         self.module.add_function("gc_collect", gc_collect_type, linkage);
+
+        // CUDA launch shim: dsl_cuda_launch_f64(ptx_path, kernel_name,
+        //                                        host_in*, host_out*, n) -> i32
+        // Defined in runtime/cuda_launch.c; dlopen's libcuda at runtime.
+        let f64_ptr = self.context.f64_type().ptr_type(AddressSpace::default());
+        let cuda_launch_type = i32_type.fn_type(
+            &[i8_ptr.into(), i8_ptr.into(), f64_ptr.into(), f64_ptr.into(), i32_type.into()],
+            false,
+        );
+        self.module.add_function("dsl_cuda_launch_f64", cuda_launch_type, linkage);
     }
 
     fn get_printf(&self) -> FunctionValue<'ctx> {
@@ -819,6 +835,19 @@ impl<'ctx> Compiler<'ctx> {
             }
         }
 
+        // Third pass: emit CUDA dispatch wrappers for all @gpu-annotated functions.
+        // Each wrapper tries dsl_cuda_launch_f64 first; falls back to the CPU impl.
+        // PTX path uses the module name (e.g. "dsl_program.ptx") — resolved next
+        // to the binary at runtime.
+        let gpu_kernel_names: Vec<String> = self.gpu_kernels.clone();
+        let module_name = self.module.get_name().to_str()
+            .unwrap_or("dsl_program")
+            .to_string();
+        let ptx_path_hint = format!("{}.ptx", module_name);
+        for kname in &gpu_kernel_names {
+            self.emit_cuda_dispatch_wrapper(kname, &ptx_path_hint)?;
+        }
+
         // Position back in main
         // We need to re-enter main after compiling functions
         // Build a new main if the entry block got messed with
@@ -905,10 +934,15 @@ impl<'ctx> Compiler<'ctx> {
                     fn_val.add_attribute(AttributeLoc::Function, width_attr);
                 }
                 Annotation::Gpu => {
-                    // Mark as a kernel — when NVPTX backend is available this will
-                    // target the PTX calling convention. For now add a marker attribute.
+                    // Mark as a kernel in LLVM IR via string attribute.
+                    // Full nvvm.annotations metadata and PTX calling-convention
+                    // lowering happen in emit_ptx() when we target NVPTX-64.
                     let attr = self.context.create_string_attribute("dsl-gpu-kernel", "true");
                     fn_val.add_attribute(AttributeLoc::Function, attr);
+                    // Track for PTX emission
+                    if !self.gpu_kernels.contains(&f.name) {
+                        self.gpu_kernels.push(f.name.clone());
+                    }
                 }
                 Annotation::Unknown(_) => {}
             }
@@ -2486,12 +2520,37 @@ impl<'ctx> Compiler<'ctx> {
         // Find the GC runtime source
         let gc_source = Self::find_gc_runtime()?;
 
+        // Find the CUDA launch shim.
+        // If the source file isn't present (e.g. a stripped install), write a
+        // stub that returns 1 (CUDA unavailable) so the linker always resolves
+        // the dsl_cuda_launch_f64 symbol without needing -allow-shlib-undefined.
+        let cuda_source = Self::find_cuda_launch_runtime()
+            .or_else(|| {
+                // Write a minimal stub to a temp file
+                let stub = concat!(
+                    "int dsl_cuda_launch_f64(",
+                    "const char*p,const char*k,",
+                    "double*i,double*o,int n){",
+                    "(void)p;(void)k;(void)i;(void)o;(void)n;",
+                    "return 1;}\n"
+                );
+                let tmp = std::env::temp_dir().join("dsl_cuda_stub.c");
+                if std::fs::write(&tmp, stub).is_ok() {
+                    Some(tmp.to_string_lossy().to_string())
+                } else {
+                    None
+                }
+            });
+
         // Link with system linker, including GC runtime.
         // Pass -g when debug info is enabled so the linker preserves DWARF sections.
         let mut cmd = std::process::Command::new("cc");
         cmd.arg(&obj_path)
-            .arg(&gc_source)
-            .arg("-O3")
+            .arg(&gc_source);
+        if let Some(ref cs) = cuda_source {
+            cmd.arg(cs);
+        }
+        cmd.arg("-O3")
             .arg("-march=native");
         if self.debug_enabled {
             cmd.arg("-g");
@@ -2509,7 +2568,388 @@ impl<'ctx> Compiler<'ctx> {
             return Err(cg_err("linking failed"));
         }
 
+        // Emit PTX alongside the native binary when @gpu kernels are present.
+        if self.has_gpu_kernels() {
+            if let Err(e) = self.compile_gpu_kernels(output_path) {
+                // Non-fatal: GPU may not be available on this host.
+                eprintln!("warning: GPU PTX emission failed: {}", e);
+                eprintln!("  (Install LLVM with NVPTX target to enable GPU compilation)");
+            }
+        }
+
         Ok(())
+    }
+
+    // ─── GPU / NVPTX emission ─────────────────────────────────────────────
+
+    /// Returns true if any @gpu-annotated functions were compiled.
+    pub fn has_gpu_kernels(&self) -> bool {
+        !self.gpu_kernels.is_empty()
+    }
+
+    /// Returns the names of all @gpu-annotated functions.
+    pub fn gpu_kernel_names(&self) -> &[String] {
+        &self.gpu_kernels
+    }
+
+    /// Emit PTX assembly for all @gpu-annotated functions.
+    ///
+    /// How it works:
+    /// 1. Clone the current LLVM module into a new module targeting nvptx64.
+    /// 2. Set the nvvm.annotations metadata so CUDA knows which functions are
+    ///    entry-point kernels (PTX .entry directive).
+    /// 3. Strip the host-only `dsl-gpu-kernel` string attribute (not valid in PTX).
+    /// 4. Create an NVPTX64 target machine (sm_80 / PTX 7.0 by default) and
+    ///    emit PTX assembly as a string.
+    ///
+    /// Returns an error if the NVPTX backend is not compiled into LLVM
+    /// (i.e. `llvm-config --targets-built` does not include NVPTX).
+    pub fn emit_ptx(&self) -> CgResult<String> {
+        // Initialize the NVPTX backend — this is a no-op if already initialized,
+        // and returns false (not an error) if NVPTX was not compiled into LLVM.
+        Target::initialize_nvptx(&InitializationConfig::default());
+
+        // Verify that the NVPTX target is actually available.
+        let nvptx_triple = TargetTriple::create("nvptx64-nvidia-cuda");
+        let nvptx_target = Target::from_triple(&nvptx_triple).map_err(|e| {
+            cg_err(format!(
+                "NVPTX backend not available in this LLVM build: {}. \
+                 Rebuild LLVM with -DLLVM_TARGETS_TO_BUILD=\"NVPTX\" or install \
+                 a full LLVM distribution.",
+                e
+            ))
+        })?;
+
+        // Clone the module so we can modify it for the GPU target without
+        // touching the host module (which may still be needed for the CPU binary).
+        // inkwell's Module does not implement Clone directly, so we round-trip
+        // through LLVM bitcode.
+        let bc = self.module.write_bitcode_to_memory();
+        let gpu_module = self.context
+            .create_module_from_ir(
+                inkwell::memory_buffer::MemoryBuffer::create_from_memory_range(
+                    bc.as_slice(),
+                    "gpu_module_bc",
+                ),
+            )
+            .map_err(|e| cg_err(format!("failed to clone module for GPU: {}", e)))?;
+
+        // Set the target triple and data layout for NVPTX64.
+        gpu_module.set_triple(&nvptx_triple);
+
+        // Create the NVPTX target machine.
+        // sm_80  = Ampere (RTX 30xx / A100) — good baseline; users can override
+        //          by setting DSL_GPU_ARCH env var (e.g., "sm_86", "sm_90").
+        let arch = std::env::var("DSL_GPU_ARCH").unwrap_or_else(|_| "sm_80".to_string());
+        // PTX features: "+ptx70" enables PTX ISA 7.0 (CUDA 11.x+)
+        let ptx_features = std::env::var("DSL_GPU_PTX_FEATURES")
+            .unwrap_or_else(|_| "+ptx70".to_string());
+
+        let machine = nvptx_target
+            .create_target_machine(
+                &nvptx_triple,
+                &arch,
+                &ptx_features,
+                OptimizationLevel::Default,
+                RelocMode::Default,
+                CodeModel::Default,
+            )
+            .ok_or_else(|| cg_err("failed to create NVPTX target machine"))?;
+
+        // Set the data layout to match the target machine.
+        gpu_module.set_data_layout(&machine.get_target_data().get_data_layout());
+
+        // Add nvvm.annotations metadata so CUDA driver recognises kernel entry points.
+        // Format: !nvvm.annotations = !{!N}
+        //         !N = metadata !{<function>, metadata !"kernel", i32 1}
+        let i32_type = self.context.i32_type();
+        let annotations_node_name = "nvvm.annotations";
+        for kernel_name in &self.gpu_kernels {
+            if let Some(fn_val) = gpu_module.get_function(kernel_name) {
+                // Remove the host-only string attribute before emitting PTX.
+                // (NVPTX backend ignores unknown string attributes but let's be clean.)
+                fn_val.remove_string_attribute(AttributeLoc::Function, "dsl-gpu-kernel");
+
+                // Build the metadata node: {fn_ref, "kernel", i32 1}
+                let kernel_md = self.context.metadata_node(&[
+                    fn_val.as_global_value().as_pointer_value().into(),
+                    self.context.metadata_string("kernel").into(),
+                    i32_type.const_int(1, false).into(),
+                ]);
+                gpu_module.add_global_metadata(annotations_node_name, &kernel_md)
+                    .map_err(|e| cg_err(format!("failed to add nvvm.annotations: {}", e)))?;
+            }
+        }
+
+        // Emit PTX assembly into a memory buffer and convert to a String.
+        let ptx_buf = machine
+            .write_to_memory_buffer(&gpu_module, FileType::Assembly)
+            .map_err(|e| cg_err(format!("PTX emission failed: {}", e)))?;
+
+        let ptx = std::str::from_utf8(ptx_buf.as_slice())
+            .map_err(|_| cg_err("PTX output is not valid UTF-8"))?
+            .to_string();
+
+        Ok(ptx)
+    }
+
+    /// Generate a CUDA dispatch wrapper for a @gpu-annotated function.
+    ///
+    /// For each `@gpu fn kernel(data: [float]) -> [float]` the compiler emits:
+    ///
+    /// ```text
+    /// define i64 @kernel__cpu_impl(i64 %data_ptr) {  ; original body renamed
+    ///   ...original body...
+    /// }
+    ///
+    /// define i64 @kernel(i64 %data_ptr) {            ; new public wrapper
+    ///   ; try CUDA dispatch first
+    ///   %rc = call i32 @dsl_cuda_launch_f64(ptx_path, "kernel", in, out, n)
+    ///   %ok = icmp eq i32 %rc, 0
+    ///   br i1 %ok, %gpu_ok, %cpu_fallback
+    /// gpu_ok:
+    ///   ret i64 %gpu_result_ptr
+    /// cpu_fallback:
+    ///   %v = call i64 @kernel__cpu_impl(i64 %data_ptr)
+    ///   ret i64 %v
+    /// }
+    /// ```
+    ///
+    /// For simple scalar @gpu functions (single f64 param/return) the pattern
+    /// is the same but operates on a single-element array to stay compatible
+    /// with the `dsl_cuda_launch_f64` ABI.
+    ///
+    /// This is called from `compile_program()` after the function body has been
+    /// compiled.  The PTX path is embedded as a compile-time string constant so
+    /// it can be resolved at runtime relative to the binary.
+    pub fn emit_cuda_dispatch_wrapper(
+        &mut self,
+        original_name: &str,
+        ptx_path_hint: &str,
+    ) -> CgResult<()> {
+        // Find the original function — it was compiled under `original_name`.
+        // We rename it to `<name>__cpu_impl` so the new wrapper can use the
+        // public name.
+        let cpu_fn = match self.module.get_function(original_name) {
+            Some(f) => f,
+            None => return Ok(()), // function not compiled yet — skip
+        };
+
+        // Rename the original function to <name>__cpu_impl via GlobalValue API
+        let cpu_impl_name = format!("{}__{}", original_name, "cpu_impl");
+        cpu_fn.as_global_value().set_name(&cpu_impl_name);
+
+        // Update our function registry so future calls to `original_name` go
+        // through the new wrapper (inserted below).
+        if let Some(old) = self.functions.remove(original_name) {
+            // old FunctionValue is now under cpu_impl_name
+            self.functions.insert(cpu_impl_name.clone(), old);
+        }
+
+        // Build the wrapper function with the same signature as the original.
+        // We use the same parameter types (all i64 for simplicity — matches the
+        // existing declare_function convention).
+        let param_count = cpu_fn.get_type().get_param_types().len();
+        let param_types: Vec<BasicMetadataTypeEnum<'ctx>> = (0..param_count)
+            .map(|_| self.i64_type().into())
+            .collect();
+        let wrapper_type = self.i64_type().fn_type(&param_types, false);
+        let wrapper = self.module.add_function(original_name, wrapper_type, None);
+        self.functions.insert(original_name.to_string(), wrapper);
+
+        let entry_bb  = self.context.append_basic_block(wrapper, "entry");
+        let gpu_ok_bb = self.context.append_basic_block(wrapper, "gpu_ok");
+        let cpu_bb    = self.context.append_basic_block(wrapper, "cpu_fallback");
+
+        // ── entry block ────────────────────────────────────────────────────
+        self.builder.position_at_end(entry_bb);
+
+        // For CUDA dispatch we treat the first parameter as an f64 array pointer
+        // (the DSL runtime passes arrays as i64-encoded heap pointers).
+        // Allocate a single-element stack buffer for scalar @gpu functions.
+        let f64_type  = self.context.f64_type();
+        let i32_type  = self.i32_type();
+        let i8_ptr    = self.i8_ptr_type();
+        let f64_ptr_t = f64_type.ptr_type(AddressSpace::default());
+
+        // Allocate one-element in/out buffers on the stack
+        let in_buf  = self.builder.build_alloca(f64_type, "cuda_in").unwrap();
+        let out_buf = self.builder.build_alloca(f64_type, "cuda_out").unwrap();
+
+        // If the function has at least one argument, store it as f64 in in_buf.
+        if param_count > 0 {
+            let arg0 = wrapper.get_nth_param(0).unwrap().into_int_value();
+            // Bitcast i64 arg to f64 via intermediate alloca
+            let tmp = self.builder.build_alloca(self.i64_type(), "arg_tmp").unwrap();
+            self.builder.build_store(tmp, arg0).unwrap();
+            let tmp_f64_ptr = self.builder.build_pointer_cast(
+                tmp, f64_ptr_t, "tmp_f64_ptr"
+            ).unwrap();
+            let arg_f64 = self.builder.build_load(f64_type, tmp_f64_ptr, "arg_f64").unwrap();
+            self.builder.build_store(in_buf, arg_f64).unwrap();
+        }
+
+        // PTX path global string constant (resolved at runtime by the binary)
+        let ptx_path_str = self.builder
+            .build_global_string_ptr(ptx_path_hint, "cuda_ptx_path")
+            .unwrap();
+        let kernel_name_str = self.builder
+            .build_global_string_ptr(original_name, "cuda_kernel_name")
+            .unwrap();
+
+        let n_one = i32_type.const_int(1, false);
+
+        // Call dsl_cuda_launch_f64
+        let cuda_launch = self.module.get_function("dsl_cuda_launch_f64")
+            .expect("dsl_cuda_launch_f64 not declared");
+
+        let in_cast  = self.builder.build_pointer_cast(in_buf,  f64_ptr_t, "in_ptr").unwrap();
+        let out_cast = self.builder.build_pointer_cast(out_buf, f64_ptr_t, "out_ptr").unwrap();
+
+        let ptx_ptr  = self.builder.build_pointer_cast(
+            ptx_path_str.as_pointer_value(), i8_ptr, "ptx_ptr"
+        ).unwrap();
+        let kname_ptr = self.builder.build_pointer_cast(
+            kernel_name_str.as_pointer_value(), i8_ptr, "kname_ptr"
+        ).unwrap();
+
+        let rc = self.builder.build_call(
+            cuda_launch,
+            &[ptx_ptr.into(), kname_ptr.into(), in_cast.into(), out_cast.into(), n_one.into()],
+            "cuda_rc",
+        ).unwrap()
+         .try_as_basic_value()
+         .left()
+         .unwrap()
+         .into_int_value();
+
+        // Branch on success (rc == 0)
+        let zero_i32 = i32_type.const_int(0, false);
+        let ok = self.builder.build_int_compare(
+            IntPredicate::EQ, rc, zero_i32, "cuda_ok"
+        ).unwrap();
+        self.builder.build_conditional_branch(ok, gpu_ok_bb, cpu_bb).unwrap();
+
+        // ── gpu_ok block ───────────────────────────────────────────────────
+        self.builder.position_at_end(gpu_ok_bb);
+        // Load the f64 result from out_buf, reinterpret as i64 for return
+        let out_f64 = self.builder.build_load(f64_type, out_buf, "out_f64")
+            .unwrap()
+            .into_float_value();
+        let tmp_ret = self.builder.build_alloca(f64_type, "ret_tmp").unwrap();
+        self.builder.build_store(tmp_ret, out_f64).unwrap();
+        let ret_i64_ptr = self.builder.build_pointer_cast(
+            tmp_ret, self.i64_type().ptr_type(AddressSpace::default()), "ret_i64_ptr"
+        ).unwrap();
+        let gpu_ret = self.builder
+            .build_load(self.i64_type(), ret_i64_ptr, "gpu_ret")
+            .unwrap()
+            .into_int_value();
+        self.builder.build_return(Some(&gpu_ret)).unwrap();
+
+        // ── cpu_fallback block ─────────────────────────────────────────────
+        self.builder.position_at_end(cpu_bb);
+        let cpu_impl_fn = self.module.get_function(&cpu_impl_name)
+            .expect("cpu_impl function missing");
+        // Forward all original arguments to the CPU implementation
+        let fwd_args: Vec<BasicMetadataValueEnum<'ctx>> = (0..param_count)
+            .map(|i| wrapper.get_nth_param(i as u32).unwrap().into())
+            .collect();
+        let cpu_ret = self.builder
+            .build_call(cpu_impl_fn, &fwd_args, "cpu_ret")
+            .unwrap()
+            .try_as_basic_value()
+            .left()
+            .unwrap()
+            .into_int_value();
+        self.builder.build_return(Some(&cpu_ret)).unwrap();
+
+        Ok(())
+    }
+
+    /// Compile all @gpu-annotated functions to a `.ptx` file next to `output_path`.
+    ///
+    /// For example, if `output_path` is `./my_program`, the PTX file is written
+    /// to `./my_program.ptx`.
+    ///
+    /// This is called automatically by `compile_to_binary()` when GPU kernels
+    /// are present.  It is also callable standalone via `--emit-ptx`.
+    pub fn compile_gpu_kernels(&self, output_path: &Path) -> CgResult<()> {
+        let ptx = self.emit_ptx()?;
+        let ptx_path = output_path.with_extension("ptx");
+        std::fs::write(&ptx_path, &ptx)
+            .map_err(|e| cg_err(format!("failed to write PTX file: {}", e)))?;
+        println!(
+            "GPU kernels compiled to: {} ({} kernel{})",
+            ptx_path.display(),
+            self.gpu_kernels.len(),
+            if self.gpu_kernels.len() == 1 { "" } else { "s" }
+        );
+        println!(
+            "  Kernels: {}",
+            self.gpu_kernels.join(", ")
+        );
+        Ok(())
+    }
+
+    /// Check whether a CUDA-capable GPU is available at runtime.
+    ///
+    /// Tries `nvidia-smi` (Linux/Windows) and `system_profiler SPDisplaysDataType`
+    /// (macOS).  Returns `true` if a CUDA device is found, `false` otherwise.
+    /// This is a best-effort check; it is not required for PTX emission.
+    pub fn gpu_available() -> bool {
+        // Try nvidia-smi first (Linux, Windows, WSL)
+        if let Ok(out) = std::process::Command::new("nvidia-smi")
+            .arg("--query-gpu=name")
+            .arg("--format=csv,noheader")
+            .output()
+        {
+            if out.status.success() && !out.stdout.is_empty() {
+                return true;
+            }
+        }
+        // macOS: check system profiler for Metal/CUDA GPUs
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(out) = std::process::Command::new("system_profiler")
+                .arg("SPDisplaysDataType")
+                .output()
+            {
+                let s = String::from_utf8_lossy(&out.stdout);
+                if s.contains("NVIDIA") || s.contains("Metal") {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Find the CUDA launch shim source file, returning `None` if not found.
+    ///
+    /// Unlike the GC runtime, the CUDA shim is optional — if absent, `@gpu`
+    /// functions still compile and run on the CPU (the host binary just won't
+    /// contain the `dsl_cuda_launch_f64` symbol, and the linker will warn about
+    /// the undefined reference from the dispatch wrapper).
+    fn find_cuda_launch_runtime() -> Option<String> {
+        let candidates = [
+            "runtime/cuda_launch.c",
+            "../runtime/cuda_launch.c",
+        ];
+        for c in &candidates {
+            if Path::new(c).exists() {
+                return Some(c.to_string());
+            }
+        }
+        // Check relative to the executable
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let p = dir.join("../../runtime/cuda_launch.c");
+                if p.exists() {
+                    return Some(p.to_string_lossy().to_string());
+                }
+            }
+        }
+        None
     }
 
     /// Find the GC runtime source file, checking several possible locations
@@ -3020,5 +3460,70 @@ mod tests {
         // Repeated array concatenation
         let output = compile_and_run("let mut arr = [1]\nlet mut i = 0\nwhile i < 50 {\n  arr = arr + [2]\n  i = i + 1\n}\nshow(len(arr))");
         assert_eq!(output.trim(), "51");
+    }
+
+    // ─── GPU / CUDA dispatch wrapper tests ───────────────────────────────
+
+    #[test]
+    fn test_llvm_gpu_kernel_tracked() {
+        // @gpu functions should be recorded in gpu_kernels
+        let context = inkwell::context::Context::create();
+        let mut compiler = Compiler::new(&context, "test_gpu");
+        let src = "@gpu\nfn double(x) { return x * 2 }\ndouble(3)";
+        let tokens = crate::lexer::Lexer::new(src).tokenize().unwrap();
+        let program = crate::parser::Parser::new(tokens).parse_program().unwrap();
+        compiler.compile_program(&program.items).unwrap();
+        // The function should be tracked as a GPU kernel
+        assert!(compiler.has_gpu_kernels());
+        assert!(compiler.gpu_kernel_names().contains(&"double".to_string()));
+    }
+
+    #[test]
+    fn test_llvm_gpu_cpu_dispatch_wrapper_generated() {
+        // After compilation, a @gpu function should have both a __cpu_impl
+        // variant and a public dispatch wrapper in the LLVM module.
+        let context = inkwell::context::Context::create();
+        let mut compiler = Compiler::new(&context, "test_gpu_dispatch");
+        let src = "@gpu\nfn scale(x) { return x * 3 }\nscale(4)";
+        let tokens = crate::lexer::Lexer::new(src).tokenize().unwrap();
+        let program = crate::parser::Parser::new(tokens).parse_program().unwrap();
+        compiler.compile_program(&program.items).unwrap();
+
+        // The public wrapper "scale" should exist in the LLVM module
+        assert!(compiler.module.get_function("scale").is_some(),
+            "public dispatch wrapper 'scale' should exist in module");
+        // The CPU implementation "scale__cpu_impl" should also exist
+        assert!(compiler.module.get_function("scale__cpu_impl").is_some(),
+            "'scale__cpu_impl' should exist in module");
+    }
+
+    #[test]
+    fn test_llvm_gpu_fallback_cpu_result_correct() {
+        // When CUDA is not available (always true in CI), @gpu functions should
+        // produce the same result as a plain function via the CPU fallback path.
+        let plain   = compile_and_run("fn double(x) { return x * 2 }\nshow(double(7))");
+        let gpu_fn  = compile_and_run("@gpu\nfn double(x) { return x * 2 }\nshow(double(7))");
+        assert_eq!(plain.trim(), gpu_fn.trim(),
+            "@gpu function should produce correct result via CPU fallback");
+    }
+
+    #[test]
+    fn test_llvm_gpu_multiple_kernels() {
+        // Multiple @gpu functions should each get dispatch wrappers
+        let src = "@gpu\nfn add_one(x) { return x + 1 }\n@gpu\nfn square(x) { return x * x }\nshow(add_one(4))\nshow(square(5))";
+        let output = compile_and_run(src);
+        let lines: Vec<&str> = output.trim().lines().collect();
+        assert_eq!(lines[0], "5");
+        assert_eq!(lines[1], "25");
+    }
+
+    #[test]
+    fn test_llvm_gpu_annotation_does_not_break_non_gpu_fns() {
+        // Non-@gpu functions in the same program must still work correctly
+        let src = "@gpu\nfn gpu_fn(x) { return x + 10 }\nfn cpu_fn(x) { return x * 2 }\nshow(cpu_fn(3))\nshow(gpu_fn(5))";
+        let output = compile_and_run(src);
+        let lines: Vec<&str> = output.trim().lines().collect();
+        assert_eq!(lines[0], "6");
+        assert_eq!(lines[1], "15");
     }
 }

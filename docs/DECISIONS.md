@@ -821,3 +821,55 @@ Strategy 2 was chosen because: it requires no new AST nodes beyond `Expr::Grad`,
 **Decision:** No parser generator (pest, nom, lalrpop). Hand-written recursive descent.
 
 **Rationale:** Best error messages. Full control over error recovery. Easier to add new syntax incrementally. This is what GCC, Clang, Rust, Go, and V8 all use.
+
+
+---
+
+## 2026-03-26: GPU PTX emission via NVPTX LLVM backend
+
+**Decision:** Emit real PTX assembly for `@gpu`-annotated functions using LLVM's built-in NVPTX backend (`nvptx64-nvidia-cuda` target triple), rather than a separate CUDA compiler or stub approach.
+
+**Rationale:** LLVM already contains a production-quality NVPTX backend used by major ML frameworks. Using it via `inkwell` keeps the toolchain self-contained (no separate CUDA SDK required for PTX emission). PTX is the stable NVIDIA intermediate representation — it runs on all CUDA-capable GPUs regardless of sm version.
+
+**Implementation details:**
+- Module bitcode round-trip (`write_bitcode_to_memory` + `create_module_from_ir`) clones the host module for NVPTX retargeting without modifying host IR
+- `nvvm.annotations` metadata (`!{fn_ref, !"kernel", i32 1}`) marks entry points as CUDA kernel functions per NVVM spec
+- `DSL_GPU_ARCH` (default `sm_80`) and `DSL_GPU_PTX_FEATURES` (default `+ptx70`) allow users to target older GPUs without recompiling DSL-Lang itself
+- PTX emission is non-fatal: if LLVM was built without NVPTX target support, `--compile` prints a warning and continues producing the native binary
+
+**Trade-offs:**
+- CUDA driver API dispatch (loading PTX + launching kernels) is deferred to v0.7.1 — the PTX file is emitted but the host code to call it must still be written manually
+- Requires LLVM built with NVPTX target (`llvm-config --targets-built | grep NVPTX`); most package manager LLVM builds include it
+
+
+---
+
+## 2026-03-26: CUDA dispatch wrapper pattern — CPU fallback via IR wrapper
+
+**Decision:** Generate a host-side LLVM IR dispatch wrapper for each `@gpu`-annotated function rather than patching call sites or using a separate DSL runtime layer.
+
+**Rationale:** The wrapper pattern is transparent to callers — the DSL programmer writes `double(x)` and the compiled binary automatically tries GPU first, falls back to CPU. No DSL syntax changes are needed. The wrapper is generated during the LLVM codegen third pass, after all function bodies are compiled, so it can reference the renamed `__cpu_impl` without circular dependencies.
+
+**Implementation details:**
+- Original CPU body renamed to `<name>__cpu_impl` via `as_global_value().set_name()`
+- New `<name>` wrapper: alloca f64 in/out stack buffers → call `dsl_cuda_launch_f64` → branch on `rc == 0` → GPU path returns f64-reinterpreted-as-i64 → CPU path forwards all args to `__cpu_impl`
+- `runtime/cuda_launch.c` uses `dlopen`/`LoadLibrary` so the binary compiles without CUDA SDK; CUDA driver is resolved at run time
+- When `cuda_launch.c` is not found (stripped binary), an auto-generated temp-file stub (`return 1`) ensures the linker never gets an undefined-symbol error
+
+**Trade-offs:**
+- The current ABI handles only single-element scalar dispatch through the `dsl_cuda_launch_f64(in*, out*, n)` interface. True tensor/array dispatch (passing multi-element arrays) requires DSL array pointer unwrapping — planned for v0.7.2
+- The PTX path is embedded as `dsl_program.ptx` — a fixed name. A mechanism to embed the PTX path relative to the binary's actual path is planned (likely via `readlink /proc/self/exe` on Linux, `_NSGetExecutablePath` on macOS)
+
+
+---
+
+## 2026-03-26: Distribution strategy — package managers + one-liner installers
+
+**Decision:** Support four distribution channels simultaneously: Homebrew (macOS/Linux), Winget (Windows), Chocolatey (Windows), and direct installers (`curl | sh`, PowerShell `irm | iex`, NSIS `.exe`, macOS `.pkg`).
+
+**Rationale:** Different users expect different install experiences. macOS developers reach for `brew install`; Windows corporate users reach for `winget`; the curl|sh pattern is the fastest path for CI/servers. Supporting all channels maximises adoption without requiring users to change their workflow.
+
+**SHA256 auto-patching:** All package manager manifests contain `FILL_IN_SHA256_*` placeholders. The release workflow generates `checksums.txt` then runs `sed` to patch the hashes. This means the manifests in-repo are always correct for the latest release after a tag is pushed — no manual editing required.
+
+**Repo URL:** All `YOUR_ORG/dsl-lang` placeholders replaced with `samantsagar/dsl_language` (the actual GitHub repo name uses underscore, not hyphen).
+

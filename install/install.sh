@@ -2,7 +2,7 @@
 # DSL-Lang installer for macOS and Linux
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/YOUR_ORG/dsl-lang/main/install/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/samantsagar/dsl_language/main/install/install.sh | sh
 #
 # Options (set as environment variables before piping):
 #   DSL_LANG_VERSION=1.2.0   Install a specific version (default: latest)
@@ -12,7 +12,7 @@
 
 set -euo pipefail
 
-REPO="https://github.com/YOUR_ORG/dsl-lang"
+REPO="https://github.com/samantsagar/dsl_language"
 VERSION="${DSL_LANG_VERSION:-latest}"
 INSTALL_DIR="${DSL_LANG_INSTALL_DIR:-$HOME/.dsl-lang}"
 BIN_DIR="$INSTALL_DIR/bin"
@@ -51,7 +51,7 @@ done
 # ── Resolve version ───────────────────────────────────────────────────────────
 if [ "$VERSION" = "latest" ]; then
   info "Fetching latest version..."
-  VERSION=$(curl -sf "https://api.github.com/repos/YOUR_ORG/dsl-lang/releases/latest" \
+  VERSION=$(curl -sf "https://api.github.com/repos/samantsagar/dsl_language/releases/latest" \
     | grep '"tag_name"' \
     | sed 's/.*"v\([^"]*\)".*/\1/') \
     || err "Could not fetch latest version from GitHub. Set DSL_LANG_VERSION=x.y.z to install a specific version."

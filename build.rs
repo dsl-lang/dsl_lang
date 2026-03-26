@@ -9,7 +9,15 @@ fn main() {
             .opt_level(2)
             .compile("dsl_gc");
 
+        // Compile the CUDA launch shim from C (zero CUDA SDK dependency at
+        // compile time — libcuda is dlopen'd at runtime).
+        cc::Build::new()
+            .file("runtime/cuda_launch.c")
+            .opt_level(2)
+            .compile("dsl_cuda_launch");
+
         println!("cargo:rerun-if-changed=runtime/gc.c");
+        println!("cargo:rerun-if-changed=runtime/cuda_launch.c");
 
         // Add the LLVM library search path so the linker can find zstd and other
         // LLVM-bundled deps.  Priority:
@@ -18,9 +26,17 @@ fn main() {
         //   3. Nothing (system linker may find them on its own)
         if let Ok(prefix) = std::env::var("LLVM_SYS_180_PREFIX") {
             println!("cargo:rustc-link-search={}/lib", prefix);
+            // Also search Homebrew's main lib dir for bundled deps like zstd
+            // that LLVM links against but doesn't bundle itself.
+            if cfg!(target_os = "macos") {
+                println!("cargo:rustc-link-search=/opt/homebrew/lib");
+                println!("cargo:rustc-link-search=/opt/homebrew/opt/zstd/lib");
+            }
         } else if cfg!(target_os = "macos") {
-            println!("cargo:rustc-link-search=/opt/homebrew/lib");   // Apple Silicon
-            println!("cargo:rustc-link-search=/usr/local/lib");      // Intel Mac / MacPorts
+            println!("cargo:rustc-link-search=/opt/homebrew/lib");              // Apple Silicon
+            println!("cargo:rustc-link-search=/opt/homebrew/opt/zstd/lib");    // zstd (keg-only)
+            println!("cargo:rustc-link-search=/opt/homebrew/opt/llvm@18/lib"); // LLVM 18 bundled libs
+            println!("cargo:rustc-link-search=/usr/local/lib");                // Intel Mac / MacPorts
         } else if cfg!(target_os = "linux") {
             println!("cargo:rustc-link-search=/usr/lib/llvm-18/lib"); // apt (Ubuntu/Debian)
             println!("cargo:rustc-link-search=/usr/lib64/llvm18/lib"); // dnf (Fedora/RHEL)

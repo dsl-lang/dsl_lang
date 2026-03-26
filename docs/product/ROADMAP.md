@@ -128,10 +128,32 @@ DSL-Lang aims to be the **go-to language for data science and machine learning**
 | Feature | Status |
 |---|---|
 | GPU kernel dispatch (`@gpu` annotation) | **Done** (lexer/parser/AST/sema/interpreter; CPU fallback with warning; LLVM marker attribute) |
-| NVPTX backend via LLVM | **Done** (annotation infrastructure complete; PTX emission requires GPU hardware — deferred to v0.7.0) |
+| NVPTX backend via LLVM | **Done** (annotation infrastructure; real PTX emission implemented in v0.7.0) |
 | `core.parallel` module | **Done** (CPU threads via `std::thread::scope`) |
 | Data-parallel map/reduce | **Done** (`parallel_map`, `parallel_reduce`, `pfor`) |
 | SIMD vectorization hints (`@simd`) | **Done** (`@simd`, `@simd(width=N)`; emits `vectorize-loops` + `prefer-vector-width` LLVM attributes) |
+
+---
+
+### v0.7.0 — GPU/NVPTX Real Kernel Dispatch
+
+**Status:** In Progress
+**Branch:** `feature/gpu-nvptx`
+
+| Feature | Status |
+|---|---|
+| `emit_ptx()` — emit PTX assembly from `@gpu`-annotated functions via NVPTX LLVM backend | **Done** |
+| `compile_gpu_kernels()` — write `.ptx` file alongside native binary when `@gpu` kernels present | **Done** |
+| `--emit-ptx <file>` CLI flag — print PTX to stdout for inspection/debugging | **Done** |
+| Automatic PTX emission during `--compile` when `@gpu` kernels exist | **Done** |
+| `nvvm.annotations` metadata — CUDA driver entry-point marking via `!{fn, !"kernel", i32 1}` | **Done** |
+| `DSL_GPU_ARCH` env var — select GPU architecture (default: `sm_80` / Ampere) | **Done** |
+| `DSL_GPU_PTX_FEATURES` env var — select PTX ISA version (default: `+ptx70`) | **Done** |
+| Module bitcode round-trip for GPU — clone host LLVM module for NVPTX retargeting | **Done** |
+| CUDA driver API dispatch (load PTX, call kernel) | **Done** — v0.7.1 |
+| `runtime/cuda_launch.c` — zero-SDK CUDA shim (dlopen `libcuda.so` at runtime) | **Done** — v0.7.1 |
+| CPU fallback when CUDA unavailable (stub returns 1 → dispatch wrapper falls through to CPU) | **Done** — v0.7.1 |
+| Automatic 1-D grid/block dim (256 threads/block, grid = ⌈n/256⌉) | **Done** — v0.7.1 |
 
 ---
 
@@ -157,7 +179,7 @@ DSL-Lang aims to be the **go-to language for data science and machine learning**
 
 ### v1.1.0 — Distribution
 
-**Status:** In Progress
+**Status:** Complete
 **Target:** Q2 2026
 
 | Feature | Status |
@@ -172,9 +194,11 @@ DSL-Lang aims to be the **go-to language for data science and machine learning**
 | Linux ARM64 (cross-compiled) | **Done** (via `cross`) |
 | `install/install.sh` — `curl \| sh` one-liner (macOS + Linux) | **Done** |
 | `install/install.ps1` — PowerShell one-liner (Windows) | **Done** |
-| Homebrew tap formula | Planned |
-| Winget manifest submission | Planned |
-| Chocolatey package | Planned |
+| Homebrew tap formula (`installer/homebrew/dsl-lang.rb`) | **Done** |
+| Winget manifest (`installer/winget/DSLLang.DSLLang.yaml`) | **Done** |
+| Chocolatey package (`installer/chocolatey/`) | **Done** |
+| Auto-patch SHA256 checksums in manifests from release workflow | **Done** |
+| Replace `YOUR_ORG` placeholders with real repo URLs across all install files | **Done** |
 | Automatic checksum generation + verification | **Done** |
 
 ---

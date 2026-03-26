@@ -5,7 +5,7 @@
 !define PRODUCT_NAME      "DSL-Lang"
 !define PRODUCT_VERSION   "VERSION_PLACEHOLDER"
 !define PRODUCT_PUBLISHER "DSL-Lang Project"
-!define PRODUCT_URL       "https://github.com/YOUR_ORG/dsl-lang"
+!define PRODUCT_URL       "https://github.com/samantsagar/dsl_language"
 !define INSTALL_REG_KEY   "Software\Microsoft\Windows\CurrentVersion\Uninstall\DSLLang"
 !define INSTALL_DIR       "$PROGRAMFILES64\DSL-Lang"
 
