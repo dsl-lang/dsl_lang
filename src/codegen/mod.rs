@@ -701,6 +701,13 @@ fn core_module_exports(module: &str) -> Option<&'static [&'static str]> {
         "core.parallel" => Some(&[
             "parallel_map", "parallel_reduce", "pfor", "num_threads",
         ]),
+        "core.nn" => Some(&[
+            "relu", "leaky_relu", "sigmoid", "tanh_act", "softmax",
+            "linear", "mse_loss", "cross_entropy", "dropout", "batch_norm",
+        ]),
+        "core.optim" => Some(&[
+            "sgd_step", "adam_init", "adam_step", "clip_grad", "l2_reg",
+        ]),
         _ => None,
     }
 }
@@ -733,7 +740,12 @@ impl Interpreter {
             "df_shape", "df_column", "df_head",
             "plot_line", "plot_bar", "plot_scatter", "plot_hist", "plot_save", "plot_show",
             "parallel_map", "parallel_reduce", "pfor", "num_threads",
-            "std_dev", "variance"] {
+            "std_dev", "variance",
+            // core.nn
+            "relu", "leaky_relu", "sigmoid", "tanh_act", "softmax",
+            "linear", "mse_loss", "cross_entropy", "dropout", "batch_norm",
+            // core.optim
+            "sgd_step", "adam_init", "adam_step", "clip_grad", "l2_reg"] {
             env_set(&mut self.env, name.to_string(), Value::Builtin(name.to_string()));
         }
 
@@ -2817,6 +2829,379 @@ impl Interpreter {
                 Ok(Value::Unit)
             }
 
+            // ─── core.nn ────────────────────────────────────────────────────
+
+            "relu" => {
+                if args.len() != 1 {
+                    return Err(self.err(format!("relu() takes 1 argument, got {}", args.len())));
+                }
+                match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        let new_data = data.iter().map(|&x| x.max(0.0)).collect();
+                        Ok(Value::Tensor { shape: shape.clone(), data: new_data })
+                    }
+                    Value::Float(x) => Ok(Value::Float(x.max(0.0))),
+                    _ => Err(self.err("relu() expects a tensor or float".into())),
+                }
+            }
+
+            "leaky_relu" => {
+                if args.len() != 2 {
+                    return Err(self.err(format!("leaky_relu() takes 2 arguments, got {}", args.len())));
+                }
+                let alpha = match &args[1] {
+                    Value::Float(f) => *f,
+                    Value::Int(i) => *i as f64,
+                    _ => return Err(self.err("leaky_relu: second argument (alpha) must be a number".into())),
+                };
+                match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        let new_data = data.iter().map(|&x| if x >= 0.0 { x } else { alpha * x }).collect();
+                        Ok(Value::Tensor { shape: shape.clone(), data: new_data })
+                    }
+                    Value::Float(x) => Ok(Value::Float(if *x >= 0.0 { *x } else { alpha * x })),
+                    _ => Err(self.err("leaky_relu() expects a tensor or float as first argument".into())),
+                }
+            }
+
+            "sigmoid" => {
+                if args.len() != 1 {
+                    return Err(self.err(format!("sigmoid() takes 1 argument, got {}", args.len())));
+                }
+                match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        let new_data = data.iter().map(|&x| 1.0 / (1.0 + (-x).exp())).collect();
+                        Ok(Value::Tensor { shape: shape.clone(), data: new_data })
+                    }
+                    Value::Float(x) => Ok(Value::Float(1.0 / (1.0 + (-x).exp()))),
+                    _ => Err(self.err("sigmoid() expects a tensor or float".into())),
+                }
+            }
+
+            "tanh_act" => {
+                if args.len() != 1 {
+                    return Err(self.err(format!("tanh_act() takes 1 argument, got {}", args.len())));
+                }
+                match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        let new_data = data.iter().map(|&x| x.tanh()).collect();
+                        Ok(Value::Tensor { shape: shape.clone(), data: new_data })
+                    }
+                    Value::Float(x) => Ok(Value::Float(x.tanh())),
+                    _ => Err(self.err("tanh_act() expects a tensor or float".into())),
+                }
+            }
+
+            "softmax" => {
+                if args.len() != 1 {
+                    return Err(self.err(format!("softmax() takes 1 argument, got {}", args.len())));
+                }
+                match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        // Numerically stable: subtract max before exp
+                        let max_val = data.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+                        let exps: Vec<f64> = data.iter().map(|&x| (x - max_val).exp()).collect();
+                        let sum_exp: f64 = exps.iter().sum();
+                        let new_data = exps.iter().map(|&e| e / sum_exp).collect();
+                        Ok(Value::Tensor { shape: shape.clone(), data: new_data })
+                    }
+                    _ => Err(self.err("softmax() expects a tensor".into())),
+                }
+            }
+
+            "linear" => {
+                // linear(input[n], weight[n, m], bias[m]) -> output[m]
+                // output[j] = sum_i(input[i] * weight[i, j]) + bias[j]
+                if args.len() != 3 {
+                    return Err(self.err(format!("linear() takes 3 arguments (input, weight, bias), got {}", args.len())));
+                }
+                let (input_data, input_n) = match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        if shape.len() != 1 {
+                            return Err(self.err(format!("linear: input must be 1D tensor, got {}D", shape.len())));
+                        }
+                        (data.clone(), shape[0])
+                    }
+                    _ => return Err(self.err("linear: first argument (input) must be a tensor".into())),
+                };
+                let (weight_data, weight_shape) = match &args[1] {
+                    Value::Tensor { shape, data } => (data.clone(), shape.clone()),
+                    _ => return Err(self.err("linear: second argument (weight) must be a tensor".into())),
+                };
+                let (bias_data, bias_m) = match &args[2] {
+                    Value::Tensor { shape, data } => {
+                        if shape.len() != 1 {
+                            return Err(self.err(format!("linear: bias must be 1D tensor, got {}D", shape.len())));
+                        }
+                        (data.clone(), shape[0])
+                    }
+                    _ => return Err(self.err("linear: third argument (bias) must be a tensor".into())),
+                };
+                if weight_shape.len() != 2 {
+                    return Err(self.err(format!("linear: weight must be 2D tensor [in, out], got {}D", weight_shape.len())));
+                }
+                let (w_in, w_out) = (weight_shape[0], weight_shape[1]);
+                if input_n != w_in {
+                    return Err(self.err(format!("linear: input size {} doesn't match weight input dim {}", input_n, w_in)));
+                }
+                if bias_m != w_out {
+                    return Err(self.err(format!("linear: bias size {} doesn't match weight output dim {}", bias_m, w_out)));
+                }
+                let mut output = vec![0.0f64; w_out];
+                for j in 0..w_out {
+                    let mut s = bias_data[j];
+                    for i in 0..w_in {
+                        s += input_data[i] * weight_data[i * w_out + j];
+                    }
+                    output[j] = s;
+                }
+                Ok(Value::Tensor { shape: vec![w_out], data: output })
+            }
+
+            "mse_loss" => {
+                // Mean Squared Error: mean((pred - target)^2)
+                if args.len() != 2 {
+                    return Err(self.err(format!("mse_loss() takes 2 arguments, got {}", args.len())));
+                }
+                let preds = match &args[0] {
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("mse_loss: first argument must be a tensor".into())),
+                };
+                let targets = match &args[1] {
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("mse_loss: second argument must be a tensor".into())),
+                };
+                if preds.len() != targets.len() {
+                    return Err(self.err(format!("mse_loss: prediction size {} != target size {}", preds.len(), targets.len())));
+                }
+                let n = preds.len() as f64;
+                let loss: f64 = preds.iter().zip(targets.iter()).map(|(p, t)| (p - t).powi(2)).sum::<f64>() / n;
+                Ok(Value::Float(loss))
+            }
+
+            "cross_entropy" => {
+                // Cross-entropy loss: -mean(sum(target * log(softmax(logits))))
+                // Numerically stable: uses log-sum-exp trick
+                if args.len() != 2 {
+                    return Err(self.err(format!("cross_entropy() takes 2 arguments, got {}", args.len())));
+                }
+                let logits = match &args[0] {
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("cross_entropy: first argument (logits) must be a tensor".into())),
+                };
+                let targets = match &args[1] {
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("cross_entropy: second argument (targets) must be a tensor".into())),
+                };
+                if logits.len() != targets.len() {
+                    return Err(self.err(format!("cross_entropy: logits size {} != targets size {}", logits.len(), targets.len())));
+                }
+                // log-sum-exp for numerical stability
+                let max_logit = logits.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+                let log_sum_exp = logits.iter().map(|&x| (x - max_logit).exp()).sum::<f64>().ln() + max_logit;
+                let loss: f64 = logits.iter().zip(targets.iter())
+                    .map(|(&l, &t)| -t * (l - log_sum_exp))
+                    .sum::<f64>();
+                Ok(Value::Float(loss))
+            }
+
+            "dropout" => {
+                // dropout(tensor, rate) — at inference time, scales by (1 - rate)
+                // (true training-time stochastic dropout would require a random seed)
+                if args.len() != 2 {
+                    return Err(self.err(format!("dropout() takes 2 arguments, got {}", args.len())));
+                }
+                let rate = match &args[1] {
+                    Value::Float(f) => *f,
+                    Value::Int(i) => *i as f64,
+                    _ => return Err(self.err("dropout: second argument (rate) must be a number".into())),
+                };
+                if !(0.0..1.0).contains(&rate) {
+                    return Err(self.err(format!("dropout: rate must be in [0, 1), got {}", rate)));
+                }
+                match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        // Scale by keep probability (inference-mode dropout / inverted dropout scale)
+                        let keep = 1.0 - rate;
+                        let new_data = data.iter().map(|&x| x * keep).collect();
+                        Ok(Value::Tensor { shape: shape.clone(), data: new_data })
+                    }
+                    _ => Err(self.err("dropout: first argument must be a tensor".into())),
+                }
+            }
+
+            "batch_norm" => {
+                // Batch normalization: normalize to zero mean, unit variance
+                if args.len() != 1 {
+                    return Err(self.err(format!("batch_norm() takes 1 argument, got {}", args.len())));
+                }
+                match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        if data.is_empty() {
+                            return Ok(Value::Tensor { shape: shape.clone(), data: vec![] });
+                        }
+                        let n = data.len() as f64;
+                        let mean = data.iter().sum::<f64>() / n;
+                        let var = data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / n;
+                        let std = (var + 1e-8f64).sqrt();
+                        let new_data = data.iter().map(|&x| (x - mean) / std).collect();
+                        Ok(Value::Tensor { shape: shape.clone(), data: new_data })
+                    }
+                    _ => Err(self.err("batch_norm() expects a tensor".into())),
+                }
+            }
+
+            // ─── core.optim ─────────────────────────────────────────────────
+
+            "sgd_step" => {
+                // sgd_step(param, grad, lr) -> param - lr * grad
+                if args.len() != 3 {
+                    return Err(self.err(format!("sgd_step() takes 3 arguments, got {}", args.len())));
+                }
+                let lr = match &args[2] {
+                    Value::Float(f) => *f,
+                    Value::Int(i) => *i as f64,
+                    _ => return Err(self.err("sgd_step: third argument (lr) must be a number".into())),
+                };
+                let (param, pshape) = match &args[0] {
+                    Value::Tensor { shape, data } => (data.clone(), shape.clone()),
+                    _ => return Err(self.err("sgd_step: first argument (param) must be a tensor".into())),
+                };
+                let grad = match &args[1] {
+                    Value::Tensor { data, shape } => {
+                        if shape != &pshape {
+                            return Err(self.err(format!("sgd_step: param and grad shapes must match")));
+                        }
+                        data.clone()
+                    }
+                    _ => return Err(self.err("sgd_step: second argument (grad) must be a tensor".into())),
+                };
+                let new_data = param.iter().zip(grad.iter()).map(|(&p, &g)| p - lr * g).collect();
+                Ok(Value::Tensor { shape: pshape, data: new_data })
+            }
+
+            "adam_init" => {
+                // adam_init(param) -> [m_tensor, v_tensor]  (first and second moment, zero-init)
+                if args.len() != 1 {
+                    return Err(self.err(format!("adam_init() takes 1 argument, got {}", args.len())));
+                }
+                match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        let zeros = vec![0.0f64; data.len()];
+                        let m = Value::Tensor { shape: shape.clone(), data: zeros.clone() };
+                        let v = Value::Tensor { shape: shape.clone(), data: zeros };
+                        Ok(Value::Array(vec![m, v]))
+                    }
+                    _ => Err(self.err("adam_init: argument must be a tensor".into())),
+                }
+            }
+
+            "adam_step" => {
+                // adam_step(param, grad, state, lr, t) -> [new_param, new_state]
+                // state = [m, v]  (first and second moments)
+                // Uses default beta1=0.9, beta2=0.999, epsilon=1e-8
+                if args.len() != 5 {
+                    return Err(self.err(format!("adam_step() takes 5 arguments (param, grad, state, lr, t), got {}", args.len())));
+                }
+                let (param, pshape) = match &args[0] {
+                    Value::Tensor { shape, data } => (data.clone(), shape.clone()),
+                    _ => return Err(self.err("adam_step: first argument (param) must be a tensor".into())),
+                };
+                let grad = match &args[1] {
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("adam_step: second argument (grad) must be a tensor".into())),
+                };
+                let state = match &args[2] {
+                    Value::Array(v) => v.clone(),
+                    _ => return Err(self.err("adam_step: third argument (state) must be an array [m, v]".into())),
+                };
+                if state.len() != 2 {
+                    return Err(self.err(format!("adam_step: state must be [m, v] array of length 2, got {}", state.len())));
+                }
+                let lr = match &args[3] {
+                    Value::Float(f) => *f,
+                    Value::Int(i) => *i as f64,
+                    _ => return Err(self.err("adam_step: fourth argument (lr) must be a number".into())),
+                };
+                let t = match &args[4] {
+                    Value::Int(i) => *i as f64,
+                    Value::Float(f) => *f,
+                    _ => return Err(self.err("adam_step: fifth argument (t) must be an integer (step count)".into())),
+                };
+                let m_old = match &state[0] {
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("adam_step: state[0] (m) must be a tensor".into())),
+                };
+                let v_old = match &state[1] {
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("adam_step: state[1] (v) must be a tensor".into())),
+                };
+                let beta1 = 0.9_f64;
+                let beta2 = 0.999_f64;
+                let eps   = 1e-8_f64;
+                let mut new_param = vec![0.0f64; param.len()];
+                let mut new_m     = vec![0.0f64; param.len()];
+                let mut new_v     = vec![0.0f64; param.len()];
+                for i in 0..param.len() {
+                    let g = grad[i];
+                    let m = beta1 * m_old[i] + (1.0 - beta1) * g;
+                    let v = beta2 * v_old[i] + (1.0 - beta2) * g * g;
+                    let m_hat = m / (1.0 - beta1.powf(t));
+                    let v_hat = v / (1.0 - beta2.powf(t));
+                    new_param[i] = param[i] - lr * m_hat / (v_hat.sqrt() + eps);
+                    new_m[i] = m;
+                    new_v[i] = v;
+                }
+                let new_m_val = Value::Tensor { shape: pshape.clone(), data: new_m };
+                let new_v_val = Value::Tensor { shape: pshape.clone(), data: new_v };
+                let new_param_val = Value::Tensor { shape: pshape, data: new_param };
+                Ok(Value::Array(vec![new_param_val, Value::Array(vec![new_m_val, new_v_val])]))
+            }
+
+            "clip_grad" => {
+                // clip_grad(grad, max_norm) — clips gradient by global L2 norm
+                if args.len() != 2 {
+                    return Err(self.err(format!("clip_grad() takes 2 arguments, got {}", args.len())));
+                }
+                let max_norm = match &args[1] {
+                    Value::Float(f) => *f,
+                    Value::Int(i) => *i as f64,
+                    _ => return Err(self.err("clip_grad: second argument (max_norm) must be a number".into())),
+                };
+                match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        let norm: f64 = data.iter().map(|&x| x * x).sum::<f64>().sqrt();
+                        if norm > max_norm {
+                            let scale = max_norm / norm;
+                            let new_data = data.iter().map(|&x| x * scale).collect();
+                            Ok(Value::Tensor { shape: shape.clone(), data: new_data })
+                        } else {
+                            Ok(Value::Tensor { shape: shape.clone(), data: data.clone() })
+                        }
+                    }
+                    _ => Err(self.err("clip_grad: first argument must be a tensor".into())),
+                }
+            }
+
+            "l2_reg" => {
+                // l2_reg(param, lambda) -> lambda * sum(param^2) / 2
+                if args.len() != 2 {
+                    return Err(self.err(format!("l2_reg() takes 2 arguments, got {}", args.len())));
+                }
+                let lambda = match &args[1] {
+                    Value::Float(f) => *f,
+                    Value::Int(i) => *i as f64,
+                    _ => return Err(self.err("l2_reg: second argument (lambda) must be a number".into())),
+                };
+                match &args[0] {
+                    Value::Tensor { data, .. } => {
+                        let penalty: f64 = lambda * data.iter().map(|&x| x * x).sum::<f64>() / 2.0;
+                        Ok(Value::Float(penalty))
+                    }
+                    _ => Err(self.err("l2_reg: first argument must be a tensor".into())),
+                }
+            }
+
             _ => Err(self.err(format!("unknown builtin '{}'", name))),
         }
     }
@@ -4606,5 +4991,217 @@ mod tests {
         let mut parser = crate::parser::Parser::new(tokens);
         let result = parser.parse_program();
         assert!(result.is_err(), "expected parse error");
+    }
+
+    // ─── core.nn tests ───────────────────────────────────────────────────
+
+    #[test]
+    fn test_relu_positive() {
+        // relu on positive values is identity
+        let v = eval("relu(tensor([1.0, 2.0, 3.0]))");
+        assert_eq!(v, Value::Tensor { shape: vec![3], data: vec![1.0, 2.0, 3.0] });
+    }
+
+    #[test]
+    fn test_relu_clamps_negative() {
+        let v = eval("relu(tensor([-1.0, 0.0, 2.0]))");
+        assert_eq!(v, Value::Tensor { shape: vec![3], data: vec![0.0, 0.0, 2.0] });
+    }
+
+    #[test]
+    fn test_leaky_relu() {
+        let v = eval("leaky_relu(tensor([-2.0, 0.0, 3.0]), 0.1)");
+        assert_eq!(v, Value::Tensor { shape: vec![3], data: vec![-0.2, 0.0, 3.0] });
+    }
+
+    #[test]
+    fn test_sigmoid_range() {
+        // sigmoid(0) == 0.5
+        let v = eval("sigmoid(tensor([0.0]))");
+        match v {
+            Value::Tensor { data, .. } => {
+                assert!((data[0] - 0.5).abs() < 1e-9, "sigmoid(0) should be 0.5");
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_tanh_act_zero() {
+        let v = eval("tanh_act(tensor([0.0]))");
+        match v {
+            Value::Tensor { data, .. } => {
+                assert!((data[0] - 0.0).abs() < 1e-9, "tanh(0) should be 0");
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_softmax_sums_to_one() {
+        let v = eval("softmax(tensor([1.0, 2.0, 3.0]))");
+        match v {
+            Value::Tensor { data, .. } => {
+                let total: f64 = data.iter().sum();
+                assert!((total - 1.0).abs() < 1e-9, "softmax should sum to 1, got {}", total);
+                for &x in &data {
+                    assert!(x > 0.0, "softmax outputs must be positive");
+                }
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_linear_forward() {
+        // input=[1,1], weight=[[1,0],[0,1]] (identity 2x2), bias=[0,0] -> [1,1]
+        let v = eval(
+            "linear(tensor([1.0, 1.0]), tensor([1.0, 0.0, 0.0, 1.0], [2, 2]), tensor([0.0, 0.0]))"
+        );
+        assert_eq!(v, Value::Tensor { shape: vec![2], data: vec![1.0, 1.0] });
+    }
+
+    #[test]
+    fn test_linear_with_bias() {
+        // input=[1], weight=[[2]], bias=[3] -> [1*2 + 3] = [5]
+        let v = eval(
+            "linear(tensor([1.0]), tensor([2.0], [1, 1]), tensor([3.0]))"
+        );
+        assert_eq!(v, Value::Tensor { shape: vec![1], data: vec![5.0] });
+    }
+
+    #[test]
+    fn test_mse_loss_zero() {
+        // identical pred and target -> loss = 0
+        let v = eval("mse_loss(tensor([1.0, 2.0, 3.0]), tensor([1.0, 2.0, 3.0]))");
+        assert_eq!(v, Value::Float(0.0));
+    }
+
+    #[test]
+    fn test_mse_loss_value() {
+        // pred=[2], target=[0] -> (2-0)^2 / 1 = 4.0
+        let v = eval("mse_loss(tensor([2.0]), tensor([0.0]))");
+        assert_eq!(v, Value::Float(4.0));
+    }
+
+    #[test]
+    fn test_cross_entropy_uniform() {
+        // cross_entropy with one-hot target on uniform logits
+        let v = eval("cross_entropy(tensor([0.0, 0.0, 0.0]), tensor([1.0, 0.0, 0.0]))");
+        match v {
+            Value::Float(f) => assert!(f > 0.0, "cross_entropy should be positive"),
+            _ => panic!("expected float"),
+        }
+    }
+
+    #[test]
+    fn test_batch_norm_mean_zero() {
+        let v = eval("batch_norm(tensor([1.0, 2.0, 3.0]))");
+        match v {
+            Value::Tensor { data, .. } => {
+                let mean: f64 = data.iter().sum::<f64>() / data.len() as f64;
+                assert!(mean.abs() < 1e-6, "batch_norm output should have ~zero mean, got {}", mean);
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_dropout_scales() {
+        // dropout at rate=0.5 scales output by 0.5
+        let v = eval("dropout(tensor([2.0, 4.0]), 0.5)");
+        assert_eq!(v, Value::Tensor { shape: vec![2], data: vec![1.0, 2.0] });
+    }
+
+    // ─── core.optim tests ────────────────────────────────────────────────
+
+    #[test]
+    fn test_sgd_step_basic() {
+        // param=1.0, grad=1.0, lr=0.1 -> 1.0 - 0.1*1.0 = 0.9
+        let v = eval("sgd_step(tensor([1.0]), tensor([1.0]), 0.1)");
+        match v {
+            Value::Tensor { data, .. } => {
+                assert!((data[0] - 0.9).abs() < 1e-9);
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_sgd_step_zero_grad() {
+        // zero gradient -> param unchanged
+        let v = eval("sgd_step(tensor([3.0, -1.0]), tensor([0.0, 0.0]), 0.01)");
+        assert_eq!(v, Value::Tensor { shape: vec![2], data: vec![3.0, -1.0] });
+    }
+
+    #[test]
+    fn test_adam_init_shape() {
+        // adam_init returns [m, v] both zero tensors same shape as param
+        let v = eval("adam_init(tensor([1.0, 2.0, 3.0]))");
+        match v {
+            Value::Array(state) => {
+                assert_eq!(state.len(), 2, "adam_init state should have 2 elements");
+                assert_eq!(state[0], Value::Tensor { shape: vec![3], data: vec![0.0, 0.0, 0.0] });
+                assert_eq!(state[1], Value::Tensor { shape: vec![3], data: vec![0.0, 0.0, 0.0] });
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_adam_step_returns_updated_param() {
+        // After one adam step, param should move in direction of -grad
+        let v = eval(r#"
+            let param = tensor([1.0, 1.0])
+            let grad  = tensor([1.0, 1.0])
+            let state = adam_init(param)
+            let result = adam_step(param, grad, state, 0.01, 1)
+            result[0]
+        "#);
+        match v {
+            Value::Tensor { data, shape } => {
+                assert_eq!(shape, vec![2]);
+                // param should decrease (grad is positive, adam moves param down)
+                assert!(data[0] < 1.0, "param should decrease after adam step, got {}", data[0]);
+            }
+            _ => panic!("expected tensor, got {:?}", v),
+        }
+    }
+
+    #[test]
+    fn test_clip_grad_below_norm() {
+        // grad with norm < max_norm should be unchanged
+        let v = eval("clip_grad(tensor([0.3, 0.4]), 1.0)");
+        // norm = sqrt(0.09 + 0.16) = 0.5, which is < 1.0 → unchanged
+        assert_eq!(v, Value::Tensor { shape: vec![2], data: vec![0.3, 0.4] });
+    }
+
+    #[test]
+    fn test_clip_grad_above_norm() {
+        // grad=[3, 4] has norm=5, clip to max_norm=1 -> [0.6, 0.8]
+        let v = eval("clip_grad(tensor([3.0, 4.0]), 1.0)");
+        match v {
+            Value::Tensor { data, .. } => {
+                let norm: f64 = data.iter().map(|&x| x * x).sum::<f64>().sqrt();
+                assert!((norm - 1.0).abs() < 1e-9, "clipped norm should be 1.0, got {}", norm);
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_l2_reg_value() {
+        // l2_reg([3, 4], 1.0) = 1.0 * (9 + 16) / 2 = 12.5
+        let v = eval("l2_reg(tensor([3.0, 4.0]), 1.0)");
+        match v {
+            Value::Float(f) => assert!((f - 12.5).abs() < 1e-9, "expected 12.5, got {}", f),
+            _ => panic!("expected float"),
+        }
+    }
+
+    #[test]
+    fn test_l2_reg_zero_lambda() {
+        let v = eval("l2_reg(tensor([10.0, 20.0]), 0.0)");
+        assert_eq!(v, Value::Float(0.0));
     }
 }

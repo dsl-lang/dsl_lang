@@ -1,7 +1,7 @@
 # DSL-Lang Code Examples
 
-**Version:** 0.1.0
-**Last updated:** 2026-03-23
+**Version:** 1.2.0
+**Last updated:** 2026-03-26
 
 A collection of practical examples demonstrating DSL-Lang's features in data science and general programming contexts.
 
@@ -1161,4 +1161,162 @@ while i < 10 {
     i = i + 1
 }
 show(x)   # ≈ 1.4142
+```
+
+---
+
+## 17. Neural Network Builtins (`core.nn`)
+
+### Activation functions
+
+```dsl
+import "core.nn"
+import "core.tensor"
+
+let x = tensor([-2.0, -1.0, 0.0, 1.0, 2.0])
+
+show(relu(x))              # [0, 0, 0, 1, 2]
+show(leaky_relu(x, 0.1))   # [-0.2, -0.1, 0, 1, 2]
+show(sigmoid(x))           # [0.119, 0.269, 0.5, 0.731, 0.881]
+show(tanh_act(x))          # [-0.964, -0.762, 0.0, 0.762, 0.964]
+
+let probs = softmax(tensor([1.0, 2.0, 3.0]))
+show(probs)                # sums to 1.0
+show(sum(probs))           # 1.0
+```
+
+### Dense layer (linear)
+
+```dsl
+import "core.nn"
+import "core.tensor"
+
+# 3 → 2 layer: weight shape [3, 2], bias shape [2]
+let w = tensor([0.1, 0.4, 0.2, 0.5, 0.3, 0.6], [3, 2])
+let b = tensor([0.1, -0.1])
+let inp = tensor([1.0, 2.0, 3.0])
+
+let out = linear(inp, w, b)   # [1.5, 3.1]
+show(relu(out))                # [1.5, 3.1]  (already positive)
+```
+
+### Loss functions
+
+```dsl
+import "core.nn"
+import "core.tensor"
+
+let preds   = tensor([0.8, 0.1, 0.1])
+let targets = tensor([1.0, 0.0, 0.0])
+
+show(mse_loss(preds, targets))                          # ~0.04
+show(cross_entropy(tensor([1.0, 2.0, 3.0]), targets))  # ~1.41
+```
+
+### Regularization
+
+```dsl
+import "core.nn"
+import "core.tensor"
+
+let features = tensor([1.0, 2.0, 3.0, 4.0])
+
+let normed = batch_norm(features)
+show(normed)                  # approximately [-1.34, -0.45, 0.45, 1.34]
+show(mean(normed))            # ≈ 0.0
+
+let dropped = dropout(features, 0.5)   # scales by 0.5 in inference mode
+show(dropped)                          # [0.5, 1.0, 1.5, 2.0]
+```
+
+---
+
+## 18. Optimizer Builtins (`core.optim`)
+
+### SGD with gradient clipping
+
+```dsl
+import "core.optim"
+import "core.tensor"
+
+let mut w = tensor([0.0])
+let lr = 0.1
+
+let mut step = 0
+while step < 30 {
+    let raw_grad = tensor([2.0 * (w[0] - 3.0)])
+    let clipped  = clip_grad(raw_grad, 1.0)   # clip to max norm 1.0
+    let w        = sgd_step(w, clipped, lr)
+    let step     = step + 1
+}
+show(w)   # ≈ [3.0]
+```
+
+### Adam optimizer
+
+```dsl
+import "core.optim"
+import "core.tensor"
+
+let mut w     = tensor([0.0])
+let mut state = adam_init(w)   # returns [m, v] moment vectors
+
+let mut t = 0
+while t < 100 {
+    let g      = tensor([2.0 * (w[0] - 5.0)])
+    let result = adam_step(w, g, state, 0.1, t + 1)
+    let w      = result[0]   # updated param
+    let state  = result[1]   # updated moment state
+    let t      = t + 1
+}
+show(w)   # ≈ [5.0]
+```
+
+### L2 regularization penalty
+
+```dsl
+import "core.optim"
+import "core.tensor"
+
+let weights = tensor([1.0, 2.0, 3.0])
+let penalty = l2_reg(weights, 0.01)   # 0.01 * (1 + 4 + 9) / 2
+show(penalty)   # 0.07
+```
+
+---
+
+## Demo Programs (`demo/` folder)
+
+The `demo/` folder contains 7 progressive examples from beginner to ML, designed to be run as-is:
+
+| File | Concepts covered |
+|---|---|
+| `01_hello_world.dsl` | Variables, strings, interpolation, arithmetic |
+| `02_control_flow.dsl` | if/else, while, for, match, FizzBuzz |
+| `03_functions_closures.dsl` | Functions, recursion, closures, HOF, pipeline, named args |
+| `04_structs_enums.dsl` | Structs, impl blocks, enums/ADTs, Option type |
+| `05_error_handling.dsl` | Result, Option, `?` propagation, assert, panic |
+| `06_tensors_stats.dsl` | Tensor creation, reshape, transpose, matmul, stats |
+| `07_ml_linear_regression.dsl` | Linear regression via gradient descent end-to-end |
+
+### Running in PowerShell
+
+```powershell
+# Build the compiler first (one time)
+cargo build --release
+
+# Run any demo file with the interpreter
+.\target\release\dsl_lang.exe demo\01_hello_world.dsl
+.\target\release\dsl_lang.exe demo\02_control_flow.dsl
+.\target\release\dsl_lang.exe demo\03_functions_closures.dsl
+.\target\release\dsl_lang.exe demo\04_structs_enums.dsl
+.\target\release\dsl_lang.exe demo\05_error_handling.dsl
+.\target\release\dsl_lang.exe demo\06_tensors_stats.dsl
+.\target\release\dsl_lang.exe demo\07_ml_linear_regression.dsl
+
+# Or run all demos in sequence
+foreach ($f in Get-ChildItem demo\*.dsl | Sort-Object Name) {
+    Write-Host "`n=== $($f.Name) ===" -ForegroundColor Cyan
+    .\target\release\dsl_lang.exe $f.FullName
+}
 ```

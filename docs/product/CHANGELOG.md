@@ -7,6 +7,45 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [Unreleased] — v1.3.0 Neural Network and Optimizer Modules
+
+### Added
+
+**`core.nn` module** — neural network building blocks
+- `relu(t)` — rectified linear unit (element-wise max(0, x))
+- `leaky_relu(t, alpha)` — leaky ReLU with configurable negative slope
+- `sigmoid(t)` — logistic sigmoid (element-wise 1/(1+e^-x))
+- `tanh_act(t)` — hyperbolic tangent activation
+- `softmax(t)` — numerically stable softmax (exp(x-max)/sum)
+- `linear(input, weight, bias)` — dense layer forward pass (matrix-vector product + bias)
+- `mse_loss(predictions, targets)` — mean squared error loss
+- `cross_entropy(logits, targets)` — softmax cross-entropy loss (numerically stable)
+- `dropout(t, rate)` — inference-mode dropout (scales by keep probability)
+- `batch_norm(t)` — batch normalization (zero mean, unit variance)
+
+**`core.optim` module** — gradient-descent optimizers
+- `sgd_step(param, grad, lr)` — vanilla stochastic gradient descent update
+- `adam_init(param)` — initialize Adam optimizer state (returns [m, v] moment tensors)
+- `adam_step(param, grad, state, lr, t)` — Adam update; returns `[new_param, new_state]`
+- `clip_grad(grad, max_norm)` — global gradient norm clipping
+- `l2_reg(param, lambda)` — L2 regularization penalty (lambda * ||param||^2 / 2)
+
+**Parser improvement** — `tensor` and `grad` are now usable as variable names
+- `let grad = tensor([...])` no longer causes a parse error
+- `grad` without `(` is treated as an identifier, not the autodiff keyword
+- Both keywords remain fully functional in their dedicated syntax (`grad(f, x)`, `tensor(arr)`)
+
+**Example programs**
+- `examples/nn_demo.dsl` — activation functions, linear layers, two-layer MLP, loss functions, batch_norm, dropout
+- `examples/optim_demo.dsl` — SGD, gradient clipping, L2 regularization, Adam, full linear regression training loop
+
+### Changed
+- 21 new tests (296 total)
+- Sema: all `core.nn` and `core.optim` builtins registered with arity checks
+- Type inference: all new builtins return correct types (Tensor → Tensor / Tensor → Float)
+
+---
+
 ## [Unreleased] — v1.2.0 Language Polish
 
 ### Added

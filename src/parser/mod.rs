@@ -747,15 +747,25 @@ impl Parser {
                 self.expect(TokenKind::RBracket)?;
                 Ok(Expr::Array(elements, span))
             }
-            TokenKind::Grad => {
-                // grad(f, x) — automatic differentiation
+            TokenKind::Tensor => {
+                // `tensor` is a keyword token but also a callable builtin — treat as identifier
                 let span = self.advance().span;
-                self.expect(TokenKind::LParen)?;
-                let func = self.parse_expr()?;
-                self.expect(TokenKind::Comma)?;
-                let point = self.parse_expr()?;
-                self.expect(TokenKind::RParen)?;
-                Ok(Expr::Grad { func: Box::new(func), point: Box::new(point), span })
+                Ok(Expr::Ident("tensor".to_string(), span))
+            }
+            TokenKind::Grad => {
+                let span = self.advance().span;
+                // grad(f, x) — automatic differentiation; but if not followed by '('
+                // (e.g. used as a variable name), treat as identifier
+                if self.check(&TokenKind::LParen) {
+                    self.advance(); // consume '('
+                    let func = self.parse_expr()?;
+                    self.expect(TokenKind::Comma)?;
+                    let point = self.parse_expr()?;
+                    self.expect(TokenKind::RParen)?;
+                    Ok(Expr::Grad { func: Box::new(func), point: Box::new(point), span })
+                } else {
+                    Ok(Expr::Ident("grad".to_string(), span))
+                }
             }
             TokenKind::If => self.parse_if_expr(),
             TokenKind::Match => self.parse_match_expr(),
@@ -1069,6 +1079,15 @@ impl Parser {
             TokenKind::Self_ => {
                 self.advance();
                 Ok("self".to_string())
+            }
+            // Allow builtin keyword tokens as variable/field names in binding position
+            TokenKind::Grad => {
+                self.advance();
+                Ok("grad".to_string())
+            }
+            TokenKind::Tensor => {
+                self.advance();
+                Ok("tensor".to_string())
             }
             other => Err(ParseError {
                 message: format!("expected identifier, found {:?}", other),

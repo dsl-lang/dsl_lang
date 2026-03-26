@@ -52,7 +52,7 @@ We are building **DSL-Lang**, a new programming language from scratch, designed 
 
 ---
 
-## Current Status (as of 2026-03-26, updated for v1.2.0)
+## Current Status (as of 2026-03-26, updated for v1.3.0)
 
 ### What's implemented
 
@@ -111,8 +111,11 @@ We are building **DSL-Lang**, a new programming language from scratch, designed 
 - **`?` operator**: postfix propagation of `Err`/`None`; unwraps `Ok`/`Some`
 - **Named function arguments**: `foo(x=1, y=2)` — reordered to match parameter declaration order
 - **Parser error recovery**: collects all parse errors; `synchronize()` skips to next safe token boundary
+- **`core.nn` builtins**: `relu`, `leaky_relu`, `sigmoid`, `tanh_act`, `softmax`, `linear`, `mse_loss`, `cross_entropy`, `dropout`, `batch_norm`
+- **`core.optim` builtins**: `sgd_step`, `adam_init`, `adam_step`, `clip_grad`, `l2_reg`
+- **Parser fix**: `tensor`/`grad` usable as variable names (contextual keywords)
 
-### Test count: 275 passing (interpreter suite) / 347 total across all modules
+### Test count: 296 passing (interpreter suite) / 368 total across all modules
 
 ---
 
@@ -302,6 +305,7 @@ Run individual benchmarks with:
 18. ~~**CUDA driver dispatch**~~ — Done. `runtime/cuda_launch.c` shim dynamically loads `libcuda.so` at runtime (zero CUDA SDK at compile time). `emit_cuda_dispatch_wrapper()` generates LLVM IR wrappers that try CUDA first, fall back to CPU impl. Temp-file stub prevents linker errors on non-CUDA builds. 5 new tests. **Completes v0.7.1.**
 19. ~~**Distribution (v1.1.0)**~~ — Done. Homebrew tap formula (`installer/homebrew/dsl-lang.rb`), Winget manifest (`installer/winget/DSLLang.DSLLang.yaml`), Chocolatey package (`installer/chocolatey/`). All `YOUR_ORG` placeholders replaced with `samantsagar/dsl_language`. Release workflow auto-patches SHA256 checksums into manifests. CI runs on `feature/**` branches. **Completes v1.1.0.**
 20. ~~**Language polish (v1.2.0)**~~ — Done (branch: `feature/v1.2.0-language-polish`). String interpolation (`"Hello {name}!"`), triple-quote strings (`"""..."""`), `panic()`/`assert()`/`assert_eq()` builtins, `?` operator for Result/Option propagation, named function arguments (`foo(x=1, y=2)`), parser error recovery (multi-error collection). 18 new tests (275 interpreter suite). **Completes v1.2.0 core.**
+21. ~~**`core.nn` and `core.optim` (v1.3.0)**~~ — Done. `relu`, `leaky_relu`, `sigmoid`, `tanh_act`, `softmax`, `linear`, `mse_loss`, `cross_entropy`, `dropout`, `batch_norm` in `core.nn`; `sgd_step`, `adam_init`, `adam_step`, `clip_grad`, `l2_reg` in `core.optim`. Parser fix: `tensor`/`grad` as contextual keywords (usable as variable names). 21 new tests (296 interpreter suite). See `examples/nn_demo.dsl` and `examples/optim_demo.dsl`. **Completes v1.3.0.**
 
 ---
 
