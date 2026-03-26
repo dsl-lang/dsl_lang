@@ -7,6 +7,38 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [Unreleased] — v1.1.0 Distribution
+
+### Added
+
+**Homebrew tap formula** (`installer/homebrew/dsl-lang.rb`)
+- `brew tap samantsagar/tap && brew install dsl-lang`
+- Multi-arch: Apple Silicon, macOS Intel, Linux ARM64, Linux x86_64
+- Includes `caveats` section with quick-start instructions and `test` block for CI smoke testing
+- SHA256 placeholders auto-patched by release workflow
+
+**Winget manifest** (`installer/winget/DSLLang.DSLLang.yaml`)
+- `winget install DSLLang.DSLLang`
+- MSIX-compatible metadata, install switches `/S` for silent mode
+- SHA256 and version auto-patched by release workflow
+
+**Chocolatey package** (`installer/chocolatey/`)
+- `choco install dsl-lang`
+- `dsl-lang.nuspec` + `tools/chocolateyInstall.ps1` + `tools/chocolateyUninstall.ps1`
+- Downloads Windows zip from GitHub Releases, shimmed onto PATH automatically
+- SHA256 auto-patched by release workflow
+
+**Release workflow — manifest auto-patch step**
+- After generating `checksums.txt`, a new workflow step patches all `FILL_IN_SHA256_*` placeholders in Homebrew, Winget, and Chocolatey files with real SHA256 hashes for this release
+- Patched Homebrew formula and Winget manifest uploaded as release artifacts
+
+### Fixed
+
+- Replaced all `YOUR_ORG/dsl-lang` placeholders in `install/install.sh`, `install/install.ps1`, `installer/windows/setup.nsi`, and `.github/workflows/release.yml` with the real repo URL `samantsagar/dsl_language`
+- CI workflow (`ci.yml`) now also runs on `feature/**` branches; full build now verifies `dsl-lang --version` after tests
+
+---
+
 ## [Unreleased] — v0.7.1 CUDA Driver Dispatch
 
 ### Added

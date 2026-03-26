@@ -1,0 +1,60 @@
+# DSL-Lang Winget Manifest (version manifest)
+#
+# To submit to the Windows Package Manager Community Repository:
+#   1. Fork https://github.com/microsoft/winget-pkgs
+#   2. Copy installer/winget/ to manifests/d/DSLLang/DSLLang/1.0.0/
+#   3. Run: winget validate --manifest manifests/d/DSLLang/DSLLang/1.0.0/
+#   4. Open a PR against microsoft/winget-pkgs
+#
+# Install (once published):
+#   winget install DSLLang.DSLLang
+
+PackageIdentifier: DSLLang.DSLLang
+PackageVersion: "1.0.0"
+PackageLocale: en-US
+Publisher: DSL-Lang Project
+PublisherUrl: https://github.com/samantsagar/dsl_language
+PublisherSupportUrl: https://github.com/samantsagar/dsl_language/issues
+Author: Samant Sagar
+PackageName: DSL-Lang
+PackageUrl: https://github.com/samantsagar/dsl_language
+License: MIT OR Apache-2.0
+LicenseUrl: https://github.com/samantsagar/dsl_language/blob/main/LICENSE-MIT
+ShortDescription: A programming language for Data Science and Machine Learning
+Description: |-
+  DSL-Lang is a compiled programming language designed for data science and
+  machine learning workloads. It combines Python's readability, Rust's safety,
+  and Julia's performance with first-class support for tensors, automatic
+  differentiation, and GPU computing via LLVM.
+
+  Features:
+  - Native tensor type with NumPy-style broadcasting and slicing
+  - Automatic differentiation (grad() builtin, reverse-mode + higher-order)
+  - GPU kernel dispatch via NVIDIA CUDA (PTX emission via LLVM NVPTX backend)
+  - Pattern matching, structs, enums/ADTs, closures, operator overloading
+  - Full toolchain: REPL, interpreter, compiler, formatter, linter, LSP, Jupyter kernel
+Moniker: dsl-lang
+Tags:
+  - programming-language
+  - data-science
+  - machine-learning
+  - compiler
+  - llvm
+  - repl
+ReleaseNotesUrl: https://github.com/samantsagar/dsl_language/releases/tag/v1.0.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0
+
+Installers:
+  - Architecture: x64
+    InstallerType: exe
+    InstallerUrl: https://github.com/samantsagar/dsl_language/releases/download/v1.0.0/dsl-lang-v1.0.0-windows-x64-setup.exe
+    # InstallerSha256 filled in by release workflow
+    InstallerSha256: FILL_IN_SHA256_WINDOWS_EXE
+    InstallerSwitches:
+      Silent: "/S"
+      SilentWithProgress: "/S"
+    UpgradeBehavior: install
+    Commands:
+      - dsl-lang
+      - dsl-pkg

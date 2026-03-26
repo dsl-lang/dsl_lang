@@ -179,7 +179,7 @@ DSL-Lang aims to be the **go-to language for data science and machine learning**
 
 ### v1.1.0 — Distribution
 
-**Status:** In Progress
+**Status:** Complete
 **Target:** Q2 2026
 
 | Feature | Status |
@@ -194,9 +194,11 @@ DSL-Lang aims to be the **go-to language for data science and machine learning**
 | Linux ARM64 (cross-compiled) | **Done** (via `cross`) |
 | `install/install.sh` — `curl \| sh` one-liner (macOS + Linux) | **Done** |
 | `install/install.ps1` — PowerShell one-liner (Windows) | **Done** |
-| Homebrew tap formula | Planned |
-| Winget manifest submission | Planned |
-| Chocolatey package | Planned |
+| Homebrew tap formula (`installer/homebrew/dsl-lang.rb`) | **Done** |
+| Winget manifest (`installer/winget/DSLLang.DSLLang.yaml`) | **Done** |
+| Chocolatey package (`installer/chocolatey/`) | **Done** |
+| Auto-patch SHA256 checksums in manifests from release workflow | **Done** |
+| Replace `YOUR_ORG` placeholders with real repo URLs across all install files | **Done** |
 | Automatic checksum generation + verification | **Done** |
 
 ---

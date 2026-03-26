@@ -297,7 +297,7 @@ cargo test --features llvm        # full (324 tests)
 | v0.6.0 — GPU annotations + parallelism | Complete |
 | v0.7.0 — GPU/NVPTX (PTX emission + CUDA driver dispatch) | Complete |
 | v1.0.0 — Production ready (full toolchain) | Complete |
-| v1.1.0 — Distribution (installers, package managers) | In Progress |
+| v1.1.0 — Distribution (installers, package managers) | Complete |
 
 ---
 

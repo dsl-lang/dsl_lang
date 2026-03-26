@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DSL-Lang Chocolatey package specification
+     To build: choco pack installer/chocolatey/dsl-lang.nuspec
+     To publish: choco push dsl-lang.1.0.0.nupkg --source https://push.chocolatey.org
+     To install (once published): choco install dsl-lang
+-->
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>dsl-lang</id>
+    <version>1.0.0</version>
+    <title>DSL-Lang</title>
+    <authors>Samant Sagar</authors>
+    <owners>samantsagar</owners>
+    <projectUrl>https://github.com/samantsagar/dsl_language</projectUrl>
+    <iconUrl>https://raw.githubusercontent.com/samantsagar/dsl_language/main/docs/assets/logo.png</iconUrl>
+    <licenseUrl>https://github.com/samantsagar/dsl_language/blob/main/LICENSE-MIT</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <projectSourceUrl>https://github.com/samantsagar/dsl_language</projectSourceUrl>
+    <bugTrackerUrl>https://github.com/samantsagar/dsl_language/issues</bugTrackerUrl>
+    <tags>programming-language data-science machine-learning compiler llvm repl dsl</tags>
+    <summary>A programming language for Data Science and Machine Learning</summary>
+    <description>
+DSL-Lang is a compiled programming language designed for data science and
+machine learning workloads. It combines Python's readability, Rust's safety,
+and Julia's performance with first-class support for tensors, automatic
+differentiation, and GPU computing via LLVM.
+
+## Features
+
+- **Native tensor type** with NumPy-style broadcasting and slicing
+- **Automatic differentiation** — `grad()` builtin, reverse-mode + higher-order
+- **GPU kernel dispatch** via NVIDIA CUDA (PTX via LLVM NVPTX backend)
+- **Pattern matching**, structs, enums/ADTs, closures, operator overloading
+- **Full toolchain**: REPL, interpreter, native compiler, formatter, linter, LSP, Jupyter kernel
+
+## Quick Start
+
+```
+dsl-lang --version
+dsl-lang              # start the REPL
+dsl-lang script.dsl   # run a script
+```
+
+## Notes
+
+This package installs the **base build** (REPL + interpreter, no LLVM required).
+For native compilation (`--compile`), install `dsl-lang-full` instead.
+    </description>
+    <releaseNotes>https://github.com/samantsagar/dsl_language/releases/tag/v1.0.0</releaseNotes>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>

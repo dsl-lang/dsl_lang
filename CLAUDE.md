@@ -201,6 +201,7 @@ Build order (completed phases marked):
 - [x] Linter (`--lint` flag, unused-var/mut/fn + dead-code warnings)
 - [x] Jupyter kernel (`dsl-jupyter` binary, ZMQ wire protocol, persistent state, plot HTML output)
 - [x] Documentation generator (`--doc` flag, `##` doc comments on fn/struct/enum, Markdown + HTML output)
+- [x] Distribution — Homebrew tap, Winget manifest, Chocolatey package, curl|sh + irm installers, NSIS .exe, macOS .pkg, Linux .deb/.rpm
 - [ ] Debugger integration (DWARF debug info via LLVM)
 
 ---
@@ -291,7 +292,8 @@ Run individual benchmarks with:
 15. ~~**`@gpu` and `@simd` annotations**~~ — Done. Full annotation pipeline: `At` token in lexer, `parse_annotations()` in parser, `Annotation` enum + `annotations` field on `FnDecl` in AST, sema validation (unknown annotations error), interpreter CPU-fallback warning for `@gpu`, LLVM emits `vectorize-loops`/`prefer-vector-width` attributes for `@simd`. 6 new tests. **Completes v0.6.0.**
 16. ~~**Documentation generator**~~ — Done. `--doc` CLI flag emits Markdown or HTML documentation from `##` doc comments placed before `fn`/`struct`/`enum` declarations. `src/doc/mod.rs` implements `generate_markdown()`, `generate_html()`, and lightweight `md_to_html()` with no external deps. Formatter preserves `##` comments. 7 new tests (324 total). **Completes v1.0.0.**
 17. **GPU/NVPTX real kernel dispatch** — In Progress (branch: `feature/gpu-nvptx`). `emit_ptx()` emits PTX assembly from `@gpu`-annotated functions via NVPTX LLVM backend. `compile_to_binary()` auto-emits `.ptx` alongside native binary. `--emit-ptx <file>` CLI flag added. `nvvm.annotations` metadata marks CUDA entry points. `DSL_GPU_ARCH` / `DSL_GPU_PTX_FEATURES` env vars for architecture targeting. Module bitcode round-trip for GPU module isolation. **Completes v0.7.0.**
-18. **CUDA driver dispatch** — In Progress. `runtime/cuda_launch.c` shim dynamically loads `libcuda.so` at runtime (zero CUDA SDK at compile time). `emit_cuda_dispatch_wrapper()` generates LLVM IR wrappers that try CUDA first, fall back to CPU impl. Temp-file stub prevents linker errors on non-CUDA builds. 5 new tests (329 total). **Begins v0.7.1.**
+18. ~~**CUDA driver dispatch**~~ — Done. `runtime/cuda_launch.c` shim dynamically loads `libcuda.so` at runtime (zero CUDA SDK at compile time). `emit_cuda_dispatch_wrapper()` generates LLVM IR wrappers that try CUDA first, fall back to CPU impl. Temp-file stub prevents linker errors on non-CUDA builds. 5 new tests (329 total). **Completes v0.7.1.**
+19. ~~**Distribution (v1.1.0)**~~ — Done. Homebrew tap formula (`installer/homebrew/dsl-lang.rb`), Winget manifest (`installer/winget/DSLLang.DSLLang.yaml`), Chocolatey package (`installer/chocolatey/`). All `YOUR_ORG` placeholders replaced with `samantsagar/dsl_language`. Release workflow auto-patches SHA256 checksums into manifests. CI runs on `feature/**` branches. **Completes v1.1.0.**
 
 ---
 

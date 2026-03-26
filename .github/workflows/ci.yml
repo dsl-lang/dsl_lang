@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, 'feature/**']
   pull_request:
     branches: [main, master]
 
@@ -93,3 +93,6 @@ jobs:
 
       - name: Test (full — with LLVM)
         run: cargo test --workspace --features llvm
+
+      - name: Verify --version works (full)
+        run: cargo run --features llvm -- --version

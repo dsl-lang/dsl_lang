@@ -860,3 +860,16 @@ Strategy 2 was chosen because: it requires no new AST nodes beyond `Expr::Grad`,
 - The current ABI handles only single-element scalar dispatch through the `dsl_cuda_launch_f64(in*, out*, n)` interface. True tensor/array dispatch (passing multi-element arrays) requires DSL array pointer unwrapping — planned for v0.7.2
 - The PTX path is embedded as `dsl_program.ptx` — a fixed name. A mechanism to embed the PTX path relative to the binary's actual path is planned (likely via `readlink /proc/self/exe` on Linux, `_NSGetExecutablePath` on macOS)
 
+
+---
+
+## 2026-03-26: Distribution strategy — package managers + one-liner installers
+
+**Decision:** Support four distribution channels simultaneously: Homebrew (macOS/Linux), Winget (Windows), Chocolatey (Windows), and direct installers (`curl | sh`, PowerShell `irm | iex`, NSIS `.exe`, macOS `.pkg`).
+
+**Rationale:** Different users expect different install experiences. macOS developers reach for `brew install`; Windows corporate users reach for `winget`; the curl|sh pattern is the fastest path for CI/servers. Supporting all channels maximises adoption without requiring users to change their workflow.
+
+**SHA256 auto-patching:** All package manager manifests contain `FILL_IN_SHA256_*` placeholders. The release workflow generates `checksums.txt` then runs `sed` to patch the hashes. This means the manifests in-repo are always correct for the latest release after a tag is pushed — no manual editing required.
+
+**Repo URL:** All `YOUR_ORG/dsl-lang` placeholders replaced with `samantsagar/dsl_language` (the actual GitHub repo name uses underscore, not hyphen).
+

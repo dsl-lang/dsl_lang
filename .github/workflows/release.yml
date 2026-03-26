@@ -211,10 +211,63 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+
       - name: Generate checksums
         run: |
           cd artifacts
           sha256sum * > checksums.txt
+
+      # Patch SHA256 placeholders in package manager manifests so the
+      # published installers reference the real hashes for this release.
+      - name: Patch package manager manifests with real checksums
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+
+          patch_hash() {
+            local file="$1" placeholder="$2" archive="$3"
+            local hash
+            hash=$(grep "$archive" artifacts/checksums.txt | awk '{print $1}')
+            [ -n "$hash" ] && sed -i "s|${placeholder}|${hash}|g" "$file"
+          }
+
+          # Homebrew formula
+          patch_hash repo/installer/homebrew/dsl-lang.rb \
+            FILL_IN_SHA256_AARCH64_DARWIN \
+            "dsl-lang-v${VERSION}-aarch64-apple-darwin.tar.gz"
+          patch_hash repo/installer/homebrew/dsl-lang.rb \
+            FILL_IN_SHA256_X86_64_DARWIN \
+            "dsl-lang-v${VERSION}-x86_64-apple-darwin.tar.gz"
+          patch_hash repo/installer/homebrew/dsl-lang.rb \
+            FILL_IN_SHA256_AARCH64_LINUX \
+            "dsl-lang-v${VERSION}-aarch64-unknown-linux-gnu.tar.gz"
+          patch_hash repo/installer/homebrew/dsl-lang.rb \
+            FILL_IN_SHA256_X86_64_LINUX \
+            "dsl-lang-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+
+          # Winget manifest
+          patch_hash repo/installer/winget/DSLLang.DSLLang.yaml \
+            FILL_IN_SHA256_WINDOWS_EXE \
+            "dsl-lang-v${VERSION}-windows-x64-setup.exe"
+
+          # Chocolatey install script
+          patch_hash repo/installer/chocolatey/tools/chocolateyInstall.ps1 \
+            FILL_IN_SHA256_WINDOWS_ZIP \
+            "dsl-lang-v${VERSION}-x86_64-pc-windows-msvc.zip"
+
+          # Also update version strings in manifests
+          sed -i "s|version: \"1.0.0\"|version: \"${VERSION}\"|g" \
+            repo/installer/winget/DSLLang.DSLLang.yaml
+          sed -i "s|<version>1.0.0</version>|<version>${VERSION}</version>|g" \
+            repo/installer/chocolatey/dsl-lang.nuspec
+
+      - name: Upload patched manifests as release artifacts
+        run: |
+          cp repo/installer/homebrew/dsl-lang.rb artifacts/homebrew-dsl-lang.rb
+          cp repo/installer/winget/DSLLang.DSLLang.yaml artifacts/winget-DSLLang.DSLLang.yaml
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
@@ -227,13 +280,13 @@ jobs:
 
             **Quickest (macOS/Linux):**
             ```bash
-            curl -fsSL https://raw.githubusercontent.com/YOUR_ORG/dsl-lang/main/install/install.sh | sh
+            curl -fsSL https://raw.githubusercontent.com/samantsagar/dsl_language/main/install/install.sh | sh
             ```
 
             **Windows:** Download the `*-windows-x64-setup.exe` installer below.
 
             **Package managers:**
-            - macOS: `brew tap YOUR_ORG/tap && brew install dsl-lang`
+            - macOS: `brew tap samantsagar/tap && brew install dsl-lang`
             - Windows: `winget install DSLLang.DSLLang`
             - Ubuntu/Debian: download the `.tar.gz` and copy to `/usr/local/bin`
 

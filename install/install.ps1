@@ -1,7 +1,7 @@
 # DSL-Lang installer for Windows (PowerShell)
 #
 # Usage:
-#   irm https://raw.githubusercontent.com/YOUR_ORG/dsl-lang/main/install/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/samantsagar/dsl_language/main/install/install.ps1 | iex
 #
 # Options (set as environment variables before running):
 #   $env:DSL_LANG_VERSION = "1.2.0"              Install a specific version (default: latest)
@@ -10,7 +10,7 @@
 
 $ErrorActionPreference = 'Stop'
 
-$REPO         = "https://github.com/YOUR_ORG/dsl-lang"
+$REPO         = "https://github.com/samantsagar/dsl_language"
 $Version      = if ($env:DSL_LANG_VERSION) { $env:DSL_LANG_VERSION } else { "latest" }
 $InstallDir   = if ($env:DSL_LANG_INSTALL_DIR) { $env:DSL_LANG_INSTALL_DIR } else { "$env:LOCALAPPDATA\dsl-lang" }
 $BinDir       = "$InstallDir\bin"
@@ -31,7 +31,7 @@ Write-Host ""
 if ($Version -eq "latest") {
   Write-Info "Fetching latest version..."
   try {
-    $response = Invoke-RestMethod "https://api.github.com/repos/YOUR_ORG/dsl-lang/releases/latest"
+    $response = Invoke-RestMethod "https://api.github.com/repos/samantsagar/dsl_language/releases/latest"
     $Version  = $response.tag_name.TrimStart('v')
     Write-Info "Latest version: v$Version"
   } catch {
