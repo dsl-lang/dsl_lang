@@ -9,7 +9,15 @@ fn main() {
             .opt_level(2)
             .compile("dsl_gc");
 
+        // Compile the CUDA launch shim from C (zero CUDA SDK dependency at
+        // compile time — libcuda is dlopen'd at runtime).
+        cc::Build::new()
+            .file("runtime/cuda_launch.c")
+            .opt_level(2)
+            .compile("dsl_cuda_launch");
+
         println!("cargo:rerun-if-changed=runtime/gc.c");
+        println!("cargo:rerun-if-changed=runtime/cuda_launch.c");
 
         // Add the LLVM library search path so the linker can find zstd and other
         // LLVM-bundled deps.  Priority:

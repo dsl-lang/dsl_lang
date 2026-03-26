@@ -150,8 +150,10 @@ DSL-Lang aims to be the **go-to language for data science and machine learning**
 | `DSL_GPU_ARCH` env var — select GPU architecture (default: `sm_80` / Ampere) | **Done** |
 | `DSL_GPU_PTX_FEATURES` env var — select PTX ISA version (default: `+ptx70`) | **Done** |
 | Module bitcode round-trip for GPU — clone host LLVM module for NVPTX retargeting | **Done** |
-| CUDA driver API dispatch (load PTX, call kernel) | Planned — v0.7.1 |
-| Automatic grid/block dim inference from tensor shape | Planned — v0.7.1 |
+| CUDA driver API dispatch (load PTX, call kernel) | **Done** — v0.7.1 |
+| `runtime/cuda_launch.c` — zero-SDK CUDA shim (dlopen `libcuda.so` at runtime) | **Done** — v0.7.1 |
+| CPU fallback when CUDA unavailable (stub returns 1 → dispatch wrapper falls through to CPU) | **Done** — v0.7.1 |
+| Automatic 1-D grid/block dim (256 threads/block, grid = ⌈n/256⌉) | **Done** — v0.7.1 |
 
 ---
 

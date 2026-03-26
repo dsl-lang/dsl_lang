@@ -7,6 +7,31 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [Unreleased] — v0.7.1 CUDA Driver Dispatch
+
+### Added
+
+**`runtime/cuda_launch.c` — zero-SDK CUDA launch shim**
+- Implements `dsl_cuda_launch_f64(ptx_path, kernel_name, host_in, host_out, n)` — loads and runs a GPU kernel without requiring the CUDA SDK at compile time
+- Dynamically loads `libcuda.so` / `nvcuda.dll` at runtime via `dlopen`/`LoadLibrary`; returns 1 (CPU fallback) when CUDA is not installed
+- Full CUDA Driver API flow: `cuInit` → `cuCtxCreate` → `cuModuleLoadData` (JIT from PTX) → `cuModuleGetFunction` → `cuMemAlloc` + `cuMemcpyHtoD` → `cuLaunchKernel` → `cuCtxSynchronize` → `cuMemcpyDtoH`
+- 1-D grid/block dispatch: 256 threads per block; grid = ⌈n/256⌉
+- Stub fallback: if `runtime/cuda_launch.c` is not found during linking (stripped install), a minimal stub (`return 1`) is auto-generated so the linker never fails
+
+**CUDA dispatch wrappers in LLVM codegen**
+- `emit_cuda_dispatch_wrapper(name, ptx_path)`: generates an LLVM IR dispatch wrapper for each `@gpu`-annotated function
+  - Renames the original CPU body to `<name>__cpu_impl`
+  - Generates a new public `<name>` that calls `dsl_cuda_launch_f64` first, falls back to `<name>__cpu_impl` on failure
+  - PTX path (`dsl_program.ptx`) is embedded as a compile-time string constant
+- `compile_program()` third pass: automatically calls `emit_cuda_dispatch_wrapper` for every GPU kernel after the function bodies are compiled
+- `find_cuda_launch_runtime()`: locates `runtime/cuda_launch.c` relative to CWD or binary; falls back to temp-file stub
+
+### Tests
+- 5 new LLVM codegen tests: `test_llvm_gpu_kernel_tracked`, `test_llvm_gpu_cpu_dispatch_wrapper_generated`, `test_llvm_gpu_fallback_cpu_result_correct`, `test_llvm_gpu_multiple_kernels`, `test_llvm_gpu_annotation_does_not_break_non_gpu_fns`
+- Total: **329 tests** (was 324)
+
+---
+
 ## [Unreleased] — v0.7.0 GPU/NVPTX Real Kernel Dispatch
 
 ### Added

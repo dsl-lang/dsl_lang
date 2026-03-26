@@ -841,3 +841,22 @@ Strategy 2 was chosen because: it requires no new AST nodes beyond `Expr::Grad`,
 - CUDA driver API dispatch (loading PTX + launching kernels) is deferred to v0.7.1 — the PTX file is emitted but the host code to call it must still be written manually
 - Requires LLVM built with NVPTX target (`llvm-config --targets-built | grep NVPTX`); most package manager LLVM builds include it
 
+
+---
+
+## 2026-03-26: CUDA dispatch wrapper pattern — CPU fallback via IR wrapper
+
+**Decision:** Generate a host-side LLVM IR dispatch wrapper for each `@gpu`-annotated function rather than patching call sites or using a separate DSL runtime layer.
+
+**Rationale:** The wrapper pattern is transparent to callers — the DSL programmer writes `double(x)` and the compiled binary automatically tries GPU first, falls back to CPU. No DSL syntax changes are needed. The wrapper is generated during the LLVM codegen third pass, after all function bodies are compiled, so it can reference the renamed `__cpu_impl` without circular dependencies.
+
+**Implementation details:**
+- Original CPU body renamed to `<name>__cpu_impl` via `as_global_value().set_name()`
+- New `<name>` wrapper: alloca f64 in/out stack buffers → call `dsl_cuda_launch_f64` → branch on `rc == 0` → GPU path returns f64-reinterpreted-as-i64 → CPU path forwards all args to `__cpu_impl`
+- `runtime/cuda_launch.c` uses `dlopen`/`LoadLibrary` so the binary compiles without CUDA SDK; CUDA driver is resolved at run time
+- When `cuda_launch.c` is not found (stripped binary), an auto-generated temp-file stub (`return 1`) ensures the linker never gets an undefined-symbol error
+
+**Trade-offs:**
+- The current ABI handles only single-element scalar dispatch through the `dsl_cuda_launch_f64(in*, out*, n)` interface. True tensor/array dispatch (passing multi-element arrays) requires DSL array pointer unwrapping — planned for v0.7.2
+- The PTX path is embedded as `dsl_program.ptx` — a fixed name. A mechanism to embed the PTX path relative to the binary's actual path is planned (likely via `readlink /proc/self/exe` on Linux, `_NSGetExecutablePath` on macOS)
+
