@@ -459,6 +459,212 @@ impl InferCtx {
             shape_quantified: vec![],
             ty: Ty::Fn(vec![Ty::Var(aeq_v)], Box::new(Ty::Unit)),
         });
+
+        // ─── core.nn ────────────────────────────────────────────────────────
+
+        // relu: (tensor[float, s]) -> tensor[float, s]
+        let relu_s = self.gen.fresh_shape_id();
+        self.env.bind("relu".to_string(), TypeScheme {
+            quantified: vec![],
+            shape_quantified: vec![relu_s],
+            ty: Ty::Fn(
+                vec![Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(relu_s)])],
+                Box::new(Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(relu_s)])),
+            ),
+        });
+
+        // leaky_relu: (tensor[float, s], float) -> tensor[float, s]
+        let lrelu_s = self.gen.fresh_shape_id();
+        self.env.bind("leaky_relu".to_string(), TypeScheme {
+            quantified: vec![],
+            shape_quantified: vec![lrelu_s],
+            ty: Ty::Fn(
+                vec![
+                    Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(lrelu_s)]),
+                    Ty::Float,
+                ],
+                Box::new(Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(lrelu_s)])),
+            ),
+        });
+
+        // sigmoid: (tensor[float, s]) -> tensor[float, s]
+        let sig_s = self.gen.fresh_shape_id();
+        self.env.bind("sigmoid".to_string(), TypeScheme {
+            quantified: vec![],
+            shape_quantified: vec![sig_s],
+            ty: Ty::Fn(
+                vec![Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(sig_s)])],
+                Box::new(Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(sig_s)])),
+            ),
+        });
+
+        // tanh_act: (tensor[float, s]) -> tensor[float, s]
+        let tanh_s = self.gen.fresh_shape_id();
+        self.env.bind("tanh_act".to_string(), TypeScheme {
+            quantified: vec![],
+            shape_quantified: vec![tanh_s],
+            ty: Ty::Fn(
+                vec![Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(tanh_s)])],
+                Box::new(Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(tanh_s)])),
+            ),
+        });
+
+        // softmax: (tensor[float, s]) -> tensor[float, s]
+        let smax_s = self.gen.fresh_shape_id();
+        self.env.bind("softmax".to_string(), TypeScheme {
+            quantified: vec![],
+            shape_quantified: vec![smax_s],
+            ty: Ty::Fn(
+                vec![Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(smax_s)])],
+                Box::new(Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(smax_s)])),
+            ),
+        });
+
+        // linear: (tensor[float, s_in], tensor[float, s_w], tensor[float, s_out]) -> tensor[float, s_out]
+        // input[n], weight[n, m], bias[m] -> output[m]
+        let lin_sin = self.gen.fresh_shape_id();
+        let lin_sw  = self.gen.fresh_shape_id();
+        let lin_sb  = self.gen.fresh_shape_id();
+        self.env.bind("linear".to_string(), TypeScheme {
+            quantified: vec![],
+            shape_quantified: vec![lin_sin, lin_sw, lin_sb],
+            ty: Ty::Fn(
+                vec![
+                    Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(lin_sin)]),
+                    Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(lin_sw)]),
+                    Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(lin_sb)]),
+                ],
+                Box::new(Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(lin_sb)])),
+            ),
+        });
+
+        // mse_loss: (tensor[float, s], tensor[float, s]) -> float
+        let mse_s = self.gen.fresh_shape_id();
+        self.env.bind("mse_loss".to_string(), TypeScheme {
+            quantified: vec![],
+            shape_quantified: vec![mse_s],
+            ty: Ty::Fn(
+                vec![
+                    Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(mse_s)]),
+                    Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(mse_s)]),
+                ],
+                Box::new(Ty::Float),
+            ),
+        });
+
+        // cross_entropy: (tensor[float, s], tensor[float, s]) -> float
+        let ce_s = self.gen.fresh_shape_id();
+        self.env.bind("cross_entropy".to_string(), TypeScheme {
+            quantified: vec![],
+            shape_quantified: vec![ce_s],
+            ty: Ty::Fn(
+                vec![
+                    Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(ce_s)]),
+                    Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(ce_s)]),
+                ],
+                Box::new(Ty::Float),
+            ),
+        });
+
+        // dropout: (tensor[float, s], float) -> tensor[float, s]
+        let drop_s = self.gen.fresh_shape_id();
+        self.env.bind("dropout".to_string(), TypeScheme {
+            quantified: vec![],
+            shape_quantified: vec![drop_s],
+            ty: Ty::Fn(
+                vec![
+                    Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(drop_s)]),
+                    Ty::Float,
+                ],
+                Box::new(Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(drop_s)])),
+            ),
+        });
+
+        // batch_norm: (tensor[float, s]) -> tensor[float, s]
+        let bn_s = self.gen.fresh_shape_id();
+        self.env.bind("batch_norm".to_string(), TypeScheme {
+            quantified: vec![],
+            shape_quantified: vec![bn_s],
+            ty: Ty::Fn(
+                vec![Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(bn_s)])],
+                Box::new(Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(bn_s)])),
+            ),
+        });
+
+        // ─── core.optim ─────────────────────────────────────────────────────
+
+        // sgd_step: (tensor[float, s], tensor[float, s], float) -> tensor[float, s]
+        let sgd_s = self.gen.fresh_shape_id();
+        self.env.bind("sgd_step".to_string(), TypeScheme {
+            quantified: vec![],
+            shape_quantified: vec![sgd_s],
+            ty: Ty::Fn(
+                vec![
+                    Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(sgd_s)]),
+                    Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(sgd_s)]),
+                    Ty::Float,
+                ],
+                Box::new(Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(sgd_s)])),
+            ),
+        });
+
+        // adam_init: (tensor[float, s]) -> [tensor]  (returns [m, v] momentum tensors)
+        let ainit_s = self.gen.fresh_shape_id();
+        let ainit_e = self.gen.fresh_id();
+        self.env.bind("adam_init".to_string(), TypeScheme {
+            quantified: vec![ainit_e],
+            shape_quantified: vec![ainit_s],
+            ty: Ty::Fn(
+                vec![Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(ainit_s)])],
+                Box::new(Ty::Array(Box::new(Ty::Var(ainit_e)))),
+            ),
+        });
+
+        // adam_step: (param, grad, state, lr, t) -> [param, state]
+        let astep_s = self.gen.fresh_shape_id();
+        let astep_e = self.gen.fresh_id();
+        self.env.bind("adam_step".to_string(), TypeScheme {
+            quantified: vec![astep_e],
+            shape_quantified: vec![astep_s],
+            ty: Ty::Fn(
+                vec![
+                    Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(astep_s)]),
+                    Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(astep_s)]),
+                    Ty::Array(Box::new(Ty::Var(astep_e))),
+                    Ty::Float,
+                    Ty::Int,
+                ],
+                Box::new(Ty::Array(Box::new(Ty::Var(astep_e)))),
+            ),
+        });
+
+        // clip_grad: (tensor[float, s], float) -> tensor[float, s]
+        let clip_s = self.gen.fresh_shape_id();
+        self.env.bind("clip_grad".to_string(), TypeScheme {
+            quantified: vec![],
+            shape_quantified: vec![clip_s],
+            ty: Ty::Fn(
+                vec![
+                    Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(clip_s)]),
+                    Ty::Float,
+                ],
+                Box::new(Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(clip_s)])),
+            ),
+        });
+
+        // l2_reg: (tensor[float, s], float) -> float
+        let l2_s = self.gen.fresh_shape_id();
+        self.env.bind("l2_reg".to_string(), TypeScheme {
+            quantified: vec![],
+            shape_quantified: vec![l2_s],
+            ty: Ty::Fn(
+                vec![
+                    Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(l2_s)]),
+                    Ty::Float,
+                ],
+                Box::new(Ty::Float),
+            ),
+        });
     }
 
     fn error(&mut self, message: String, span: Option<Span>) {

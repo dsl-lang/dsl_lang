@@ -1,6 +1,6 @@
 # DSL-Lang Product Roadmap
 
-**Last updated:** 2026-03-26 (v1.2.0 in progress — language polish)
+**Last updated:** 2026-03-26 (v1.3.0 in progress — core.nn and core.optim)
 
 ---
 
@@ -205,7 +205,7 @@ DSL-Lang aims to be the **go-to language for data science and machine learning**
 
 ### v1.2.0 — Language Polish
 
-**Status:** In Progress
+**Status:** Complete
 **Target:** Q3 2026
 
 | Feature | Status |
@@ -218,9 +218,29 @@ DSL-Lang aims to be the **go-to language for data science and machine learning**
 | Named function arguments (`foo(x=1, y=2)`) | **Done** |
 | Parser error recovery — collect all parse errors | **Done** |
 | Additional escape sequences (`\r`, `\0`, `\{`, `\}`) | **Done** |
+
+---
+
+### v1.3.0 — Neural Network and Optimizer Modules
+
+**Status:** In Progress
+**Target:** Q3 2026
+
+| Feature | Status |
+|---|---|
+| `core.nn` — activation functions (`relu`, `leaky_relu`, `sigmoid`, `tanh_act`, `softmax`) | **Done** |
+| `core.nn` — `linear` (dense layer forward pass) | **Done** |
+| `core.nn` — loss functions (`mse_loss`, `cross_entropy`) | **Done** |
+| `core.nn` — regularization (`dropout`, `batch_norm`) | **Done** |
+| `core.optim` — SGD optimizer (`sgd_step`) | **Done** |
+| `core.optim` — Adam optimizer (`adam_init`, `adam_step`) | **Done** |
+| `core.optim` — gradient utilities (`clip_grad`, `l2_reg`) | **Done** |
+| Sema/type-inference support for all new builtins | **Done** |
+| Parser: `tensor`/`grad` usable as identifiers (contextual keywords) | **Done** |
+| `examples/nn_demo.dsl` | **Done** |
+| `examples/optim_demo.dsl` | **Done** |
+| 21 new tests (296 total) | **Done** |
 | Type system completeness (trait bounds, associated types) | Planned |
-| `core.nn` neural network layer module | Planned |
-| `core.optim` gradient-descent optimizer module | Planned |
 
 ---
 

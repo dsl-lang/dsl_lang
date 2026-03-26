@@ -152,6 +152,23 @@ impl Analyzer {
             ("df_shape",   Some(1)),
             ("df_column",  Some(2)),
             ("df_head",    Some(2)),
+            // core.nn builtins
+            ("relu",              Some(1)),
+            ("leaky_relu",        Some(2)),
+            ("sigmoid",           Some(1)),
+            ("tanh_act",          Some(1)),
+            ("softmax",           Some(1)),
+            ("linear",            Some(3)),  // (input, weight, bias) -> tensor
+            ("mse_loss",          Some(2)),  // (predictions, targets) -> float
+            ("cross_entropy",     Some(2)),  // (logits, targets) -> float
+            ("dropout",           Some(2)),  // (tensor, rate) -> tensor
+            ("batch_norm",        Some(1)),  // (tensor) -> tensor
+            // core.optim builtins
+            ("sgd_step",          Some(3)),  // (param, grad, lr) -> tensor
+            ("adam_init",         Some(1)),  // (param) -> [m, v, t]  (adam state)
+            ("adam_step",         Some(5)),  // (param, grad, state, lr, beta1?, beta2?) -> [param, state]
+            ("clip_grad",         Some(2)),  // (grad, max_norm) -> tensor
+            ("l2_reg",            Some(2)),  // (param, lambda) -> float  (L2 penalty)
         ];
         for (name, arity) in builtins {
             self.define(name.to_string(), Symbol {
