@@ -1425,3 +1425,152 @@ pfor(data, fn(x) -> show(x))
 - `parallel_map` **preserves output order** — element i of the result always corresponds to element i of the input.
 - `parallel_reduce` splits the array into chunks, reduces each chunk independently on a separate thread, then merges chunk accumulators sequentially. For non-associative or non-commutative functions, result may differ from sequential `reduce`.
 - `pfor` launches one thread per element. Execution order across elements is unspecified — do not rely on ordering for `pfor`.
+
+---
+
+## 22. String Interpolation (v1.2.0)
+
+Embed expressions directly in string literals with `{expr}` syntax:
+
+```
+let name = "Alice"
+let score = 95.5
+show("Hello {name}! Your score: {score}")
+# Hello Alice! Your score: 95.5
+
+# Arithmetic in interpolation
+let a = 6; let b = 7
+show("The answer is {a * b}")   # The answer is 42
+
+# Function calls
+fn greet(n) { "Hi {n}!" }
+show(greet("Bob"))   # Hi Bob!
+```
+
+Use `\{` and `\}` to include literal braces:
+
+```
+show("Template: \{placeholder\}")   # Template: {placeholder}
+```
+
+### Triple-quoted strings
+
+For multi-line text, use triple quotes — newlines are literal, no escaping needed:
+
+```
+let message = """
+Dear {name},
+
+Thank you for using DSL-Lang.
+Your account is active.
+"""
+show(message)
+```
+
+---
+
+## 23. Error Handling — `?` Operator (v1.2.0)
+
+The `?` operator propagates errors without explicit `match`:
+
+```
+fn safe_divide(a, b) {
+    if b == 0 { return Result::Err("division by zero") }
+    return Result::Ok(a / b)
+}
+
+fn compute(x, y, z) {
+    let ab = safe_divide(x, y)?   # returns Err immediately if y==0
+    let bc = safe_divide(ab, z)?  # same
+    return Result::Ok(bc)
+}
+
+let result = compute(100, 5, 4)
+show(result)   # Ok(5)
+```
+
+**`?` unwrapping rules:**
+
+| Expression value | `expr?` result |
+|---|---|
+| `Result::Ok(v)` | `v` (unwrapped) |
+| `Result::Err(e)` | propagates error upward |
+| `Option::Some(v)` | `v` (unwrapped) |
+| `Option::None` | propagates `None` upward |
+| any other value | passes through unchanged |
+
+---
+
+## 24. Assertions and Panics (v1.2.0)
+
+### `panic(message)`
+
+Immediately terminates execution with an error message. Use for unrecoverable states:
+
+```
+fn get_element(arr, i) {
+    if i < 0 or i >= len(arr) {
+        panic("index {i} out of bounds (len {len(arr)})")
+    }
+    return arr[i]
+}
+```
+
+### `assert(condition)` / `assert(condition, message)`
+
+Checks a condition at runtime. Raises an error if false:
+
+```
+fn factorial(n) {
+    assert(n >= 0, "factorial requires non-negative input")
+    if n == 0 { return 1 }
+    return n * factorial(n - 1)
+}
+```
+
+### `assert_eq(a, b)` / `assert_eq(a, b, message)`
+
+Verifies two values are equal. Useful for testing:
+
+```
+assert_eq(factorial(5), 120)
+assert_eq(factorial(0), 1,  "0! should be 1")
+
+let xs = [1, 2, 3]
+assert_eq(len(xs), 3)
+```
+
+---
+
+## 25. Named Function Arguments (v1.2.0)
+
+Pass arguments by name for clarity at the call site, regardless of declaration order:
+
+```
+fn connect(host, port, timeout) {
+    show("Connecting to {host}:{port} (timeout={timeout}s)")
+}
+
+# Positional
+connect("localhost", 8080, 30)
+
+# Named — clearer intent, order doesn't matter
+connect(timeout=30, host="localhost", port=8080)
+```
+
+Named arguments are especially useful for functions with many parameters:
+
+```
+fn train_model(learning_rate, epochs, batch_size, dropout) {
+    show("lr={learning_rate} epochs={epochs} batch={batch_size} drop={dropout}")
+}
+
+train_model(
+    learning_rate=0.001,
+    epochs=100,
+    batch_size=32,
+    dropout=0.2
+)
+```
+
+> **Note:** Positional and named arguments cannot be mixed in the same call.

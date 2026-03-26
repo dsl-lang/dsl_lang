@@ -4,6 +4,11 @@ pub enum TokenKind {
     Integer(i64),
     Float(f64),
     String(String),
+    /// Interpolated string: `"Hello {name}!"` — parts alternate between literal strings
+    /// and expression source fragments.  Odd-indexed parts are expression source text.
+    /// e.g. `"Hello {name}, you are {age} years old"` →
+    ///   parts: ["Hello ", "name", ", you are ", "age", " years old"]
+    InterpolatedString(Vec<String>),
     Identifier(String),
 
     // Keywords — Imperative/Procedural
@@ -83,6 +88,7 @@ pub enum TokenKind {
     ColonColon, // ::
     Semicolon,  // ;
     At,         // @  (used for annotations: @gpu, @simd)
+    Question,   // ?  (Result propagation operator)
 
     // Doc comment: ## this is a doc comment
     DocComment(String),

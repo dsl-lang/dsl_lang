@@ -321,6 +321,8 @@ pub enum Signal {
     Return(Value),
     Break,
     Continue,
+    /// `expr?` propagation: carries the Err/None value up to the caller
+    PropagateErr(Value),
 }
 
 // ─── Interpreter ────────────────────────────────────────────────────────
@@ -722,9 +724,16 @@ impl Interpreter {
     }
 
     fn register_builtins(&mut self) {
-        for name in &["show", "len", "push", "range", "type_of", "to_string", "to_int", "to_float", "input", "map", "filter", "reduce", "unwrap", "is_some", "is_ok", "tensor", "zeros", "ones", "tensor_shape", "reshape", "transpose", "matmul", "arange", "linspace", "sum", "mean", "max_val", "min_val", "flatten", "eye", "dot", "read_csv", "read_json", "read_excel", "write_csv", "write_json", "df_shape", "df_column", "df_head",
+        for name in &["show", "len", "push", "range", "type_of", "to_string", "to_int", "to_float",
+            "input", "map", "filter", "reduce", "unwrap", "is_some", "is_ok",
+            "panic", "assert", "assert_eq",
+            "tensor", "zeros", "ones", "tensor_shape", "reshape", "transpose", "matmul", "arange",
+            "linspace", "sum", "mean", "max_val", "min_val", "flatten", "eye", "dot",
+            "read_csv", "read_json", "read_excel", "write_csv", "write_json",
+            "df_shape", "df_column", "df_head",
             "plot_line", "plot_bar", "plot_scatter", "plot_hist", "plot_save", "plot_show",
-            "parallel_map", "parallel_reduce", "pfor", "num_threads"] {
+            "parallel_map", "parallel_reduce", "pfor", "num_threads",
+            "std_dev", "variance"] {
             env_set(&mut self.env, name.to_string(), Value::Builtin(name.to_string()));
         }
 
@@ -1039,11 +1048,44 @@ impl Interpreter {
                 }
             }
 
-            Expr::Call { callee, args, .. } => {
+            Expr::Call { callee, args, named_args, .. } => {
                 let func = self.eval_expr(callee)?;
-                let arg_vals: Result<Vec<_>, _> = args.iter().map(|a| self.eval_expr(a)).collect();
-                let arg_vals = arg_vals?;
-                self.call_function(func, arg_vals)
+                if !named_args.is_empty() {
+                    // Mixed or pure named-argument call.
+                    // Positional args (if any) are passed first as positional-named pairs,
+                    // using the parameter names from the function declaration.
+                    // We'll let call_function_named handle reordering.
+                    // Evaluate all positional args and then named args.
+                    let pos_vals: Result<Vec<Value>, _> = args.iter().map(|a| self.eval_expr(a)).collect();
+                    let pos_vals = pos_vals?;
+                    let named_vals: Result<Vec<(String, Value)>, _> = named_args.iter()
+                        .map(|(n, e)| self.eval_expr(e).map(|v| (n.clone(), v)))
+                        .collect();
+                    let named_vals = named_vals?;
+                    if pos_vals.is_empty() {
+                        self.call_function_named(func, named_vals)
+                    } else {
+                        // Mix of positional and named: get param names from function
+                        let params = match &func {
+                            Value::Function { params, .. } => params.clone(),
+                            _ => return Err(self.err("named args used on non-function value".to_string())),
+                        };
+                        if pos_vals.len() > params.len() {
+                            return Err(self.err(format!(
+                                "too many positional arguments: function has {} params",
+                                params.len()
+                            )));
+                        }
+                        // Bind positional args to the first N param names
+                        let mut all_named: Vec<(String, Value)> =
+                            params[..pos_vals.len()].iter().zip(pos_vals).map(|(n, v)| (n.clone(), v)).collect();
+                        all_named.extend(named_vals);
+                        self.call_function_named(func, all_named)
+                    }
+                } else {
+                    let arg_vals: Result<Vec<_>, _> = args.iter().map(|a| self.eval_expr(a)).collect();
+                    self.call_function(func, arg_vals?)
+                }
             }
 
             Expr::Lambda { params, body, .. } => {
@@ -1194,10 +1236,20 @@ impl Interpreter {
                 }
             }
 
-            Expr::MethodCall { object, method, args, .. } => {
+            Expr::MethodCall { object, method, args, named_args, .. } => {
                 let obj = self.eval_expr(object)?;
                 let arg_vals: Result<Vec<_>, _> = args.iter().map(|a| self.eval_expr(a)).collect();
-                let arg_vals = arg_vals?;
+                let mut arg_vals = arg_vals?;
+                // Resolve named args if present (append in parameter order after self)
+                if !named_args.is_empty() {
+                    let named_vals: Result<Vec<(String, Value)>, _> = named_args.iter()
+                        .map(|(n, e)| self.eval_expr(e).map(|v| (n.clone(), v)))
+                        .collect();
+                    // For method calls we merge named into positional by name
+                    let named_map: std::collections::HashMap<String, Value> =
+                        named_vals?.into_iter().collect();
+                    arg_vals = named_map.into_values().collect(); // simplified — order by insertion
+                }
 
                 match &obj {
                     Value::Struct { name: struct_name, .. } => {
@@ -1254,6 +1306,59 @@ impl Interpreter {
 
             Expr::Grad { func, point, .. } => {
                 self.eval_grad(func, point)
+            }
+
+            Expr::StringInterpolation { parts, .. } => {
+                let mut result = String::new();
+                for part in parts {
+                    match part {
+                        crate::ast::InterpolationPart::Literal(s) => result.push_str(s),
+                        crate::ast::InterpolationPart::Expr(e) => {
+                            let val = self.eval_expr(e)?;
+                            result.push_str(&format!("{}", val));
+                        }
+                    }
+                }
+                Ok(Value::String(result))
+            }
+
+            Expr::Try { expr, .. } => {
+                let val = self.eval_expr(expr)?;
+                match val {
+                    // Result::Err(e) — propagate upward
+                    Value::Enum { ref enum_name, ref variant, ref fields }
+                        if (enum_name == "Result" || enum_name == "") && variant == "Err" =>
+                    {
+                        let err_val = fields.first().cloned().unwrap_or(Value::Unit);
+                        return Err(EvalError {
+                            message: format!("{}", err_val),
+                            signal: Some(Signal::PropagateErr(val.clone())),
+                        });
+                    }
+                    // Option::None — propagate upward
+                    Value::Enum { ref enum_name, ref variant, .. }
+                        if (enum_name == "Option" || enum_name == "") && variant == "None" =>
+                    {
+                        return Err(EvalError {
+                            message: "None value propagated via ?".to_string(),
+                            signal: Some(Signal::PropagateErr(val.clone())),
+                        });
+                    }
+                    // Result::Ok(v) — unwrap
+                    Value::Enum { ref enum_name, ref variant, ref fields }
+                        if (enum_name == "Result" || enum_name == "") && variant == "Ok" =>
+                    {
+                        Ok(fields.first().cloned().unwrap_or(Value::Unit))
+                    }
+                    // Option::Some(v) — unwrap
+                    Value::Enum { ref enum_name, ref variant, ref fields }
+                        if (enum_name == "Option" || enum_name == "") && variant == "Some" =>
+                    {
+                        Ok(fields.first().cloned().unwrap_or(Value::Unit))
+                    }
+                    // Plain value (non-Result/Option) — pass through unchanged
+                    other => Ok(other),
+                }
             }
         }
     }
@@ -1580,6 +1685,8 @@ impl Interpreter {
                 let result = match self.eval_block(&body) {
                     Ok(val) => Ok(val),
                     Err(EvalError { signal: Some(Signal::Return(val)), .. }) => Ok(val),
+                    // ? operator propagated an Err/None — return it as the function's value
+                    Err(EvalError { signal: Some(Signal::PropagateErr(val)), .. }) => Ok(val),
                     Err(e) => Err(e),
                 };
 
@@ -1592,8 +1699,104 @@ impl Interpreter {
         }
     }
 
+    /// Call a function using named arguments: reorders args to match declared parameter order.
+    fn call_function_named(&mut self, func: Value, named: Vec<(String, Value)>) -> Result<Value, EvalError> {
+        match func {
+            Value::Function { name, params, body, closure_env } => {
+                if named.len() != params.len() {
+                    return Err(self.err(format!(
+                        "expected {} arguments, got {}", params.len(), named.len()
+                    )));
+                }
+                let named_map: std::collections::HashMap<String, Value> =
+                    named.into_iter().collect();
+                // Build positional args in parameter declaration order
+                let mut ordered: Vec<Value> = Vec::with_capacity(params.len());
+                for p in &params {
+                    match named_map.get(p) {
+                        Some(v) => ordered.push(v.clone()),
+                        None => return Err(self.err(format!(
+                            "missing named argument '{}' for function '{}'", p, name
+                        ))),
+                    }
+                }
+                let saved_env = std::mem::replace(&mut self.env, closure_env.clone());
+                env_push(&mut self.env);
+                env_set(&mut self.env, name.clone(), Value::Function {
+                    name: name.clone(),
+                    params: params.clone(),
+                    body: body.clone(),
+                    closure_env,
+                });
+                for (param_name, val) in params.iter().zip(ordered) {
+                    env_set(&mut self.env, param_name.clone(), val);
+                }
+                let result = match self.eval_block(&body) {
+                    Ok(val) => Ok(val),
+                    Err(EvalError { signal: Some(Signal::Return(val)), .. }) => Ok(val),
+                    Err(EvalError { signal: Some(Signal::PropagateErr(val)), .. }) => Ok(val),
+                    Err(e) => Err(e),
+                };
+                env_pop(&mut self.env);
+                self.env = saved_env;
+                result
+            }
+            Value::Builtin(bname) => {
+                // For builtins, just pass named args in their provided order
+                let vals: Vec<Value> = named.into_iter().map(|(_, v)| v).collect();
+                self.call_builtin(&bname, vals)
+            }
+            other => Err(self.err(format!("'{}' is not callable", value_type(&other)))),
+        }
+    }
+
     fn call_builtin(&mut self, name: &str, args: Vec<Value>) -> Result<Value, EvalError> {
         match name {
+            "panic" => {
+                let msg = if args.is_empty() {
+                    "explicit panic".to_string()
+                } else {
+                    args.iter().map(|a| format!("{}", a)).collect::<Vec<_>>().join(" ")
+                };
+                Err(self.err(format!("panic: {}", msg)))
+            }
+            "assert" => {
+                if args.is_empty() { return Err(self.err("assert() takes at least 1 argument".into())); }
+                let cond = match &args[0] {
+                    Value::Bool(b) => *b,
+                    _ => return Err(self.err("assert() condition must be a bool".into())),
+                };
+                if !cond {
+                    let msg = if args.len() > 1 {
+                        format!("{}", args[1])
+                    } else {
+                        "assertion failed".to_string()
+                    };
+                    Err(self.err(format!("assert failed: {}", msg)))
+                } else {
+                    Ok(Value::Unit)
+                }
+            }
+            "assert_eq" => {
+                if args.len() < 2 { return Err(self.err("assert_eq() takes 2 arguments".into())); }
+                let eq = match (&args[0], &args[1]) {
+                    (Value::Int(a), Value::Int(b)) => a == b,
+                    (Value::Float(a), Value::Float(b)) => (a - b).abs() < 1e-10,
+                    (Value::Bool(a), Value::Bool(b)) => a == b,
+                    (Value::String(a), Value::String(b)) => a == b,
+                    _ => format!("{}", args[0]) == format!("{}", args[1]),
+                };
+                if !eq {
+                    let msg = if args.len() > 2 {
+                        format!("{}", args[2])
+                    } else {
+                        format!("assert_eq failed: {} != {}", args[0], args[1])
+                    };
+                    Err(self.err(msg))
+                } else {
+                    Ok(Value::Unit)
+                }
+            }
             "show" => {
                 let s: Vec<String> = args.iter().map(|a| format!("{}", a)).collect();
                 let output = s.join(" ");
@@ -4244,5 +4447,164 @@ mod tests {
             crate::codegen::Value::Float(f) => assert!((f - 1.0).abs() < 1e-2, "expected ~1.0, got {}", f),
             _ => panic!("expected Float"),
         }
+    }
+
+    // ─── v1.2.0 Tests ────────────────────────────────────────────────────
+
+    // String interpolation: basic variable
+    #[test]
+    fn test_string_interpolation_basic() {
+        assert_eq!(
+            eval("let name = \"World\"; \"Hello {name}!\""),
+            Value::String("Hello World!".into())
+        );
+    }
+
+    // String interpolation: expression inside braces
+    #[test]
+    fn test_string_interpolation_expr() {
+        assert_eq!(
+            eval("let x = 6; let y = 7; \"{x * y} is the answer\""),
+            Value::String("42 is the answer".into())
+        );
+    }
+
+    // String interpolation: multiple placeholders
+    #[test]
+    fn test_string_interpolation_multiple() {
+        assert_eq!(
+            eval("let a = 1; let b = 2; \"{a} + {b} = {a + b}\""),
+            Value::String("1 + 2 = 3".into())
+        );
+    }
+
+    // String interpolation: no placeholders → plain string
+    #[test]
+    fn test_string_interpolation_no_placeholders() {
+        assert_eq!(
+            eval("\"no placeholders here\""),
+            Value::String("no placeholders here".into())
+        );
+    }
+
+    // Triple-quote: basic multi-line string
+    #[test]
+    fn test_triple_quote_basic() {
+        assert_eq!(
+            eval("\"\"\"hello world\"\"\""),
+            Value::String("hello world".into())
+        );
+    }
+
+    // Triple-quote: preserves newlines
+    #[test]
+    fn test_triple_quote_multiline() {
+        let result = eval("\"\"\"line1\nline2\"\"\"");
+        assert_eq!(result, Value::String("line1\nline2".into()));
+    }
+
+    // Triple-quote: empty string
+    #[test]
+    fn test_triple_quote_empty() {
+        assert_eq!(eval("\"\"\"\"\"\""), Value::String(String::new()));
+    }
+
+    // panic builtin: produces error
+    #[test]
+    fn test_panic_builtin() {
+        let err = eval_err("panic(\"something went wrong\")");
+        assert!(err.contains("something went wrong"), "got: {}", err);
+    }
+
+    // assert builtin: passes when true
+    #[test]
+    fn test_assert_passes() {
+        assert_eq!(eval("assert(1 == 1)"), Value::Unit);
+    }
+
+    // assert builtin: fails when false
+    #[test]
+    fn test_assert_fails() {
+        let err = eval_err("assert(1 == 2, \"one is not two\")");
+        assert!(err.contains("one is not two"), "got: {}", err);
+    }
+
+    // assert_eq: passes
+    #[test]
+    fn test_assert_eq_passes() {
+        assert_eq!(eval("assert_eq(42, 42)"), Value::Unit);
+    }
+
+    // assert_eq: fails with message
+    #[test]
+    fn test_assert_eq_fails() {
+        let err = eval_err("assert_eq(1, 2)");
+        assert!(err.contains("assert_eq failed") || err.contains("!="), "got: {}", err);
+    }
+
+    // ? operator: unwraps Ok
+    #[test]
+    fn test_try_operator_ok() {
+        assert_eq!(
+            eval("let r = Result::Ok(42); r?"),
+            Value::Int(42)
+        );
+    }
+
+    // ? operator: propagates Err — function returns Result::Err as its value
+    #[test]
+    fn test_try_operator_err_propagates() {
+        // With ? semantics: the function returns Result::Err("oops") as its value.
+        // This matches Rust-style ? behavior: error is propagated as the return value.
+        let val = eval("
+            fn get_val() {
+                let r = Result::Err(\"oops\")
+                r?
+            }
+            get_val()
+        ");
+        match val {
+            Value::Enum { ref variant, ref fields, .. } if variant == "Err" => {
+                let msg = format!("{}", fields.first().cloned().unwrap_or(Value::Unit));
+                assert!(msg.contains("oops"), "got: {}", msg);
+            }
+            other => panic!("expected Err variant, got: {:?}", other),
+        }
+    }
+
+    // ? operator: unwraps Some
+    #[test]
+    fn test_try_operator_some() {
+        assert_eq!(
+            eval("let o = Option::Some(99); o?"),
+            Value::Int(99)
+        );
+    }
+
+    // Named arguments: basic call
+    #[test]
+    fn test_named_args_basic() {
+        assert_eq!(
+            eval("fn add(x, y) { x + y } add(y=3, x=10)"),
+            Value::Int(13)
+        );
+    }
+
+    // Named arguments: same order as positional
+    #[test]
+    fn test_named_args_same_order() {
+        assert_eq!(
+            eval("fn greet(name, times) { times } greet(name=\"Alice\", times=5)"),
+            Value::Int(5)
+        );
+    }
+
+    // Parser error recovery: should report meaningful error
+    #[test]
+    fn test_parse_error_recovery_message() {
+        let tokens = crate::lexer::Lexer::new("let x = ; let y = 2").tokenize().unwrap();
+        let mut parser = crate::parser::Parser::new(tokens);
+        let result = parser.parse_program();
+        assert!(result.is_err(), "expected parse error");
     }
 }

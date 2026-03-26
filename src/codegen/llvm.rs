@@ -72,6 +72,8 @@ fn expr_span(expr: &Expr) -> &crate::lexer::Span {
         Expr::EnumVariant { span, .. } => span,
         Expr::Grad { span, .. } => span,
         Expr::TensorIndex { span, .. } => span,
+        Expr::StringInterpolation { span, .. } => span,
+        Expr::Try { span, .. } => span,
     }
 }
 
@@ -108,9 +110,10 @@ fn collect_free_vars(expr: &Expr, bound: &mut Vec<String>, free: &mut Vec<String
         Expr::Unary { operand, .. } => {
             collect_free_vars(operand, bound, free);
         }
-        Expr::Call { callee, args, .. } => {
+        Expr::Call { callee, args, named_args, .. } => {
             collect_free_vars(callee, bound, free);
             for arg in args { collect_free_vars(arg, bound, free); }
+            for (_, e) in named_args { collect_free_vars(e, bound, free); }
         }
         Expr::If { condition, then_block, else_block, .. } => {
             collect_free_vars(condition, bound, free);
@@ -142,9 +145,10 @@ fn collect_free_vars(expr: &Expr, bound: &mut Vec<String>, free: &mut Vec<String
         Expr::FieldAccess { object, .. } => {
             collect_free_vars(object, bound, free);
         }
-        Expr::MethodCall { object, args, .. } => {
+        Expr::MethodCall { object, args, named_args, .. } => {
             collect_free_vars(object, bound, free);
             for arg in args { collect_free_vars(arg, bound, free); }
+            for (_, e) in named_args { collect_free_vars(e, bound, free); }
         }
         Expr::StructLiteral { fields, .. } => {
             for (_, e) in fields { collect_free_vars(e, bound, free); }
@@ -229,6 +233,8 @@ fn body_uses_float(stmts: &[Stmt]) -> bool {
             Expr::Block(b) => body_uses_float(&b.stmts),
             Expr::Array(elems, _) => elems.iter().any(|e| expr_has_float(e)),
             Expr::Grad { .. } => true, // grad always produces floats
+            Expr::StringInterpolation { .. } => false,
+            Expr::Try { expr, .. } => expr_has_float(expr),
             _ => false,
         }
     }
@@ -1497,8 +1503,17 @@ impl<'ctx> Compiler<'ctx> {
                 self.compile_if(condition, then_block, else_block)
             }
 
-            Expr::Call { callee, args, .. } =>{
-                self.compile_call(callee, args)
+            Expr::Call { callee, args, named_args, .. } =>{
+                // Named args: merge into positional args if any; for LLVM codegen we
+                // flatten them (interpreter handles reordering; here we just append them).
+                let all_args: Vec<Expr> = if named_args.is_empty() {
+                    args.clone()
+                } else {
+                    let mut a = args.clone();
+                    for (_, e) in named_args { a.push(e.clone()); }
+                    a
+                };
+                self.compile_call(callee, &all_args)
             }
 
             Expr::Assign { target, value, .. } =>{
@@ -1579,6 +1594,7 @@ impl<'ctx> Compiler<'ctx> {
                 let call_expr = Expr::Call {
                     callee: right.clone(),
                     args: vec![*left.clone()],
+                    named_args: vec![],
                     span: span.clone(),
                 };
                 self.compile_expr(&call_expr)
@@ -1601,6 +1617,71 @@ impl<'ctx> Compiler<'ctx> {
             }
             Expr::TensorIndex { .. } => {
                 Err(cg_err("tensor slicing is only supported in interpreter mode, not LLVM compiled mode"))
+            }
+            Expr::StringInterpolation { parts, .. } => {
+                // Compile each part and concatenate into a single string.
+                // Literal parts become string constants; expression parts are
+                // evaluated and converted to string via dsl_to_string().
+                use crate::ast::InterpolationPart;
+                let to_str_fn = self.module.get_function("dsl_to_string");
+                let mut result_ptr: Option<inkwell::values::PointerValue<'ctx>> = None;
+                for part in parts {
+                    let part_ptr: inkwell::values::PointerValue<'ctx> = match part {
+                        InterpolationPart::Literal(s) => {
+                            let s_val = self.build_string_constant(s)?;
+                            s_val.val.into_pointer_value()
+                        }
+                        InterpolationPart::Expr(e) => {
+                            let val = self.compile_expr(e)?;
+                            match val.ty {
+                                ValType::Str => val.val.into_pointer_value(),
+                                ValType::Int => {
+                                    if let Some(f) = to_str_fn {
+                                        let i = val.val.into_int_value();
+                                        let i64_val = self.builder.build_int_s_extend(i, self.i64_type(), "str_i").unwrap();
+                                        self.builder.build_call(f, &[i64_val.into()], "to_str")
+                                            .unwrap().try_as_basic_value().left().unwrap().into_pointer_value()
+                                    } else {
+                                        // fallback: emit "<int>"
+                                        self.build_string_constant("<int>")?.val.into_pointer_value()
+                                    }
+                                }
+                                ValType::Float => {
+                                    if let Some(f) = to_str_fn {
+                                        let fv = val.val.into_float_value();
+                                        let bits = self.builder.build_bitcast(fv, self.i64_type(), "fbits").unwrap().into_int_value();
+                                        self.builder.build_call(f, &[bits.into()], "to_str")
+                                            .unwrap().try_as_basic_value().left().unwrap().into_pointer_value()
+                                    } else {
+                                        self.build_string_constant("<float>")?.val.into_pointer_value()
+                                    }
+                                }
+                                _ => self.build_string_constant("<value>")?.val.into_pointer_value(),
+                            }
+                        }
+                    };
+                    result_ptr = Some(match result_ptr {
+                        None => part_ptr,
+                        Some(acc) => {
+                            let concat_fn = self.module.get_function("dsl_string_concat")
+                                .ok_or_else(|| cg_err("dsl_string_concat not found"))?;
+                            self.builder.build_call(concat_fn, &[acc.into(), part_ptr.into()], "interp_cat")
+                                .unwrap().try_as_basic_value().left().unwrap().into_pointer_value()
+                        }
+                    });
+                }
+                // Empty interpolation → empty string
+                let ptr = match result_ptr {
+                    Some(p) => p,
+                    None => self.build_string_constant("")?.val.into_pointer_value(),
+                };
+                Ok(TypedValue { val: ptr.into(), ty: ValType::Str })
+            }
+            Expr::Try { expr, .. } => {
+                // In LLVM compiled mode, `?` is a no-op pass-through.
+                // Full Result/Option propagation requires runtime support not yet
+                // implemented in the LLVM backend; interpreter mode handles it correctly.
+                self.compile_expr(expr)
             }
         }
     }

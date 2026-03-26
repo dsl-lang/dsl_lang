@@ -209,6 +209,8 @@ pub enum Expr {
     Call {
         callee: Box<Expr>,
         args: Vec<Expr>,
+        /// Named arguments: `foo(x=1, y=2)`.  When non-empty, positional `args` is empty.
+        named_args: Vec<(String, Expr)>,
         span: Span,
     },
     Lambda {
@@ -227,6 +229,8 @@ pub enum Expr {
         object: Box<Expr>,
         method: String,
         args: Vec<Expr>,
+        /// Named arguments for method calls: `obj.foo(x=1)`
+        named_args: Vec<(String, Expr)>,
         span: Span,
     },
 
@@ -277,6 +281,29 @@ pub enum Expr {
         point: Box<Expr>,
         span: Span,
     },
+
+    /// String interpolation: `"Hello {name}, you are {age}!"`
+    /// `parts` alternates: [literal, expr, literal, expr, …, literal]
+    /// Even-indexed parts are raw string segments; odd-indexed are sub-expressions.
+    StringInterpolation {
+        parts: Vec<InterpolationPart>,
+        span: Span,
+    },
+
+    /// `expr?` — propagate Err/None upward (early return from enclosing function)
+    Try {
+        expr: Box<Expr>,
+        span: Span,
+    },
+}
+
+/// One segment of a string interpolation expression.
+#[derive(Debug, Clone)]
+pub enum InterpolationPart {
+    /// A raw string literal segment (between `{…}` delimiters)
+    Literal(String),
+    /// A parsed sub-expression `{expr}`
+    Expr(Expr),
 }
 
 /// One axis specifier inside `t[...]`: either an integer index or a slice range.

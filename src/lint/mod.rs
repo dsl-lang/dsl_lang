@@ -109,9 +109,10 @@ fn collect_refs_in_stmt(stmt: &Stmt, refs: &mut HashSet<String>) {
 fn collect_refs_in_expr(expr: &Expr, refs: &mut HashSet<String>) {
     match expr {
         Expr::Ident(name, _) => { refs.insert(name.clone()); }
-        Expr::Call { callee, args, .. } => {
+        Expr::Call { callee, args, named_args, .. } => {
             collect_refs_in_expr(callee, refs);
             for a in args { collect_refs_in_expr(a, refs); }
+            for (_, e) in named_args { collect_refs_in_expr(e, refs); }
         }
         Expr::Binary { left, right, .. } => {
             collect_refs_in_expr(left, refs);
@@ -132,9 +133,10 @@ fn collect_refs_in_expr(expr: &Expr, refs: &mut HashSet<String>) {
         }
         Expr::Lambda { body, .. } => collect_refs_in_expr(body, refs),
         Expr::FieldAccess { object, .. } => collect_refs_in_expr(object, refs),
-        Expr::MethodCall { object, args, .. } => {
+        Expr::MethodCall { object, args, named_args, .. } => {
             collect_refs_in_expr(object, refs);
             for a in args { collect_refs_in_expr(a, refs); }
+            for (_, e) in named_args { collect_refs_in_expr(e, refs); }
         }
         Expr::Index { object, index, .. } => {
             collect_refs_in_expr(object, refs);
@@ -175,6 +177,14 @@ fn collect_refs_in_expr(expr: &Expr, refs: &mut HashSet<String>) {
                 }
             }
         }
+        Expr::StringInterpolation { parts, .. } => {
+            for part in parts {
+                if let crate::ast::InterpolationPart::Expr(e) = part {
+                    collect_refs_in_expr(e, refs);
+                }
+            }
+        }
+        Expr::Try { expr, .. } => collect_refs_in_expr(expr, refs),
         Expr::IntLiteral(..) | Expr::FloatLiteral(..) |
         Expr::StringLiteral(..) | Expr::BoolLiteral(..) => {}
     }
@@ -311,14 +321,23 @@ fn collect_assignments_in_expr(expr: &Expr, assigned: &mut HashSet<String>) {
             collect_assignments_in_expr(expr, assigned);
             for arm in arms { collect_assignments_in_expr(&arm.body, assigned); }
         }
-        Expr::Call { callee, args, .. } => {
+        Expr::Call { callee, args, named_args, .. } => {
             collect_assignments_in_expr(callee, assigned);
             for a in args { collect_assignments_in_expr(a, assigned); }
+            for (_, e) in named_args { collect_assignments_in_expr(e, assigned); }
         }
         Expr::Binary { left, right, .. } => {
             collect_assignments_in_expr(left, assigned);
             collect_assignments_in_expr(right, assigned);
         }
+        Expr::StringInterpolation { parts, .. } => {
+            for part in parts {
+                if let crate::ast::InterpolationPart::Expr(e) = part {
+                    collect_assignments_in_expr(e, assigned);
+                }
+            }
+        }
+        Expr::Try { expr, .. } => collect_assignments_in_expr(expr, assigned),
         _ => {}
     }
 }
@@ -410,6 +429,8 @@ fn expr_span(expr: &Expr) -> Span {
         Expr::EnumVariant { span, .. } => span.clone(),
         Expr::Grad { span, .. } => span.clone(),
         Expr::TensorIndex { span, .. } => span.clone(),
+        Expr::StringInterpolation { span, .. } => span.clone(),
+        Expr::Try { span, .. } => span.clone(),
     }
 }
 
