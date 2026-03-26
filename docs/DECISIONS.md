@@ -821,3 +821,23 @@ Strategy 2 was chosen because: it requires no new AST nodes beyond `Expr::Grad`,
 **Decision:** No parser generator (pest, nom, lalrpop). Hand-written recursive descent.
 
 **Rationale:** Best error messages. Full control over error recovery. Easier to add new syntax incrementally. This is what GCC, Clang, Rust, Go, and V8 all use.
+
+
+---
+
+## 2026-03-26: GPU PTX emission via NVPTX LLVM backend
+
+**Decision:** Emit real PTX assembly for `@gpu`-annotated functions using LLVM's built-in NVPTX backend (`nvptx64-nvidia-cuda` target triple), rather than a separate CUDA compiler or stub approach.
+
+**Rationale:** LLVM already contains a production-quality NVPTX backend used by major ML frameworks. Using it via `inkwell` keeps the toolchain self-contained (no separate CUDA SDK required for PTX emission). PTX is the stable NVIDIA intermediate representation — it runs on all CUDA-capable GPUs regardless of sm version.
+
+**Implementation details:**
+- Module bitcode round-trip (`write_bitcode_to_memory` + `create_module_from_ir`) clones the host module for NVPTX retargeting without modifying host IR
+- `nvvm.annotations` metadata (`!{fn_ref, !"kernel", i32 1}`) marks entry points as CUDA kernel functions per NVVM spec
+- `DSL_GPU_ARCH` (default `sm_80`) and `DSL_GPU_PTX_FEATURES` (default `+ptx70`) allow users to target older GPUs without recompiling DSL-Lang itself
+- PTX emission is non-fatal: if LLVM was built without NVPTX target support, `--compile` prints a warning and continues producing the native binary
+
+**Trade-offs:**
+- CUDA driver API dispatch (loading PTX + launching kernels) is deferred to v0.7.1 — the PTX file is emitted but the host code to call it must still be written manually
+- Requires LLVM built with NVPTX target (`llvm-config --targets-built | grep NVPTX`); most package manager LLVM builds include it
+

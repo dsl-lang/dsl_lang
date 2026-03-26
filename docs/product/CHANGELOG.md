@@ -7,6 +7,27 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [Unreleased] — v0.7.0 GPU/NVPTX Real Kernel Dispatch
+
+### Added
+
+**Real PTX emission for `@gpu`-annotated functions**
+- `emit_ptx()` method on LLVM `Compiler`: compiles all `@gpu`-annotated functions to PTX assembly via the NVPTX LLVM backend (`nvptx64-nvidia-cuda` target triple)
+- `compile_gpu_kernels()`: writes a `.ptx` file alongside the native binary; called automatically by `compile_to_binary()` when GPU kernels are present
+- `--emit-ptx <file>` CLI flag: prints PTX assembly to stdout for inspection/debugging; requires `--features llvm`
+- `nvvm.annotations` global metadata: marks kernel entry points so the CUDA driver can load and execute them (`!{fn_ref, metadata !"kernel", i32 1}`)
+- Module bitcode round-trip: GPU module is cloned from the host module via `write_bitcode_to_memory()` + `create_module_from_ir()`, keeping host compilation unaffected
+- `DSL_GPU_ARCH` environment variable: override GPU architecture (default `sm_80` — NVIDIA Ampere)
+- `DSL_GPU_PTX_FEATURES` environment variable: override PTX ISA version (default `+ptx70`)
+- `gpu_available()` utility: detects NVIDIA GPU via `nvidia-smi` (Linux/Windows) or `system_profiler` (macOS Metal check)
+
+### Changed
+
+- `compile_to_binary()`: now automatically emits a `.ptx` file when `@gpu`-annotated functions are present; PTX emission failure is non-fatal (prints a warning)
+- `build.rs`: adds `/opt/homebrew/lib` and `/opt/homebrew/opt/zstd/lib` to linker search paths on macOS when `LLVM_SYS_180_PREFIX` is set, fixing `zstd` link errors
+
+---
+
 ## [Unreleased] — v1.1.0 Distribution
 
 ### Added

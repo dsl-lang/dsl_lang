@@ -147,6 +147,30 @@ fn emit_ir(path: &str, optimized: bool) -> Result<(), Box<dyn std::error::Error>
     Ok(())
 }
 
+#[cfg(feature = "llvm")]
+fn emit_ptx_file(path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let source = std::fs::read_to_string(path)?;
+    let tokens = lexer::Lexer::new(&source).tokenize()?;
+    let program = parser::Parser::new(tokens).parse_program()?;
+
+    let context = inkwell::context::Context::create();
+    let mut compiler = codegen::llvm::Compiler::new(&context, "dsl_program");
+    compiler.compile_program(&program.items)
+        .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
+    compiler.verify()
+        .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
+
+    if !compiler.has_gpu_kernels() {
+        eprintln!("No @gpu-annotated functions found in {}", path);
+        std::process::exit(1);
+    }
+
+    let ptx = compiler.emit_ptx()
+        .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
+    print!("{}", ptx);
+    Ok(())
+}
+
 fn repl() {
     println!("DSL-Lang REPL v{}", env!("CARGO_PKG_VERSION"));
     println!("A language for Data Science & Machine Learning");
@@ -240,6 +264,25 @@ fn main() {
                 }
                 let optimized = args.get(3).map(|s| s.as_str()) == Some("--opt");
                 if let Err(e) = emit_ir(&args[2], optimized) {
+                    eprintln!("Error: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some("--emit-ptx") => {
+            #[cfg(not(feature = "llvm"))]
+            {
+                eprintln!("error: --emit-ptx requires the LLVM build of dsl-lang.");
+                eprintln!("Install dsl-lang-full, or rebuild with: cargo build --features llvm");
+                std::process::exit(1);
+            }
+            #[cfg(feature = "llvm")]
+            {
+                if args.len() < 3 {
+                    eprintln!("Usage: dsl-lang --emit-ptx <input.dsl>");
+                    std::process::exit(1);
+                }
+                if let Err(e) = emit_ptx_file(&args[2]) {
                     eprintln!("Error: {}", e);
                     std::process::exit(1);
                 }
@@ -356,6 +399,7 @@ fn main() {
             println!("  dsl-lang <script.dsl>            Interpret a script");
             println!("  dsl-lang --compile <file> [out] [-g]  Compile to native binary (add -g for DWARF debug info)");
             println!("  dsl-lang --emit-ir <file> [--opt] Print LLVM IR (pre- or post-optimization)");
+            println!("  dsl-lang --emit-ptx <file>       Print PTX for @gpu-annotated functions");
             println!("  dsl-lang --fmt <file> [--write]  Format source file");
             println!("  dsl-lang --lint <file>           Lint source file for warnings");
             println!("  dsl-lang --doc <file> [--html] [-o out]  Generate documentation");

@@ -15,6 +15,7 @@ use inkwell::module::{FlagBehavior, Module};
 use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine,
+    TargetTriple,
 };
 use inkwell::types::{BasicMetadataTypeEnum, BasicTypeEnum};
 use inkwell::attributes::AttributeLoc;
@@ -294,6 +295,10 @@ pub struct Compiler<'ctx> {
     /// Inferred function signatures: name -> (param_types, return_type)
     fn_signatures: HashMap<String, (Vec<ValType>, ValType)>,
 
+    // ─── GPU kernel tracking ──────────────────────────────────────────────
+    /// Names of functions annotated with @gpu — used to emit PTX alongside binary
+    gpu_kernels: Vec<String>,
+
     // ─── DWARF debug info ─────────────────────────────────────────────────
     /// Whether to emit DWARF debug info
     debug_enabled: bool,
@@ -355,6 +360,7 @@ impl<'ctx> Compiler<'ctx> {
             enum_layouts: HashMap::new(),
             capture_counter: 0,
             fn_signatures: HashMap::new(),
+            gpu_kernels: Vec::new(),
             debug_enabled: false,
             di_builder: None,
             di_compile_unit: None,
@@ -905,10 +911,15 @@ impl<'ctx> Compiler<'ctx> {
                     fn_val.add_attribute(AttributeLoc::Function, width_attr);
                 }
                 Annotation::Gpu => {
-                    // Mark as a kernel — when NVPTX backend is available this will
-                    // target the PTX calling convention. For now add a marker attribute.
+                    // Mark as a kernel in LLVM IR via string attribute.
+                    // Full nvvm.annotations metadata and PTX calling-convention
+                    // lowering happen in emit_ptx() when we target NVPTX-64.
                     let attr = self.context.create_string_attribute("dsl-gpu-kernel", "true");
                     fn_val.add_attribute(AttributeLoc::Function, attr);
+                    // Track for PTX emission
+                    if !self.gpu_kernels.contains(&f.name) {
+                        self.gpu_kernels.push(f.name.clone());
+                    }
                 }
                 Annotation::Unknown(_) => {}
             }
@@ -2509,7 +2520,186 @@ impl<'ctx> Compiler<'ctx> {
             return Err(cg_err("linking failed"));
         }
 
+        // Emit PTX alongside the native binary when @gpu kernels are present.
+        if self.has_gpu_kernels() {
+            if let Err(e) = self.compile_gpu_kernels(output_path) {
+                // Non-fatal: GPU may not be available on this host.
+                eprintln!("warning: GPU PTX emission failed: {}", e);
+                eprintln!("  (Install LLVM with NVPTX target to enable GPU compilation)");
+            }
+        }
+
         Ok(())
+    }
+
+    // ─── GPU / NVPTX emission ─────────────────────────────────────────────
+
+    /// Returns true if any @gpu-annotated functions were compiled.
+    pub fn has_gpu_kernels(&self) -> bool {
+        !self.gpu_kernels.is_empty()
+    }
+
+    /// Returns the names of all @gpu-annotated functions.
+    pub fn gpu_kernel_names(&self) -> &[String] {
+        &self.gpu_kernels
+    }
+
+    /// Emit PTX assembly for all @gpu-annotated functions.
+    ///
+    /// How it works:
+    /// 1. Clone the current LLVM module into a new module targeting nvptx64.
+    /// 2. Set the nvvm.annotations metadata so CUDA knows which functions are
+    ///    entry-point kernels (PTX .entry directive).
+    /// 3. Strip the host-only `dsl-gpu-kernel` string attribute (not valid in PTX).
+    /// 4. Create an NVPTX64 target machine (sm_80 / PTX 7.0 by default) and
+    ///    emit PTX assembly as a string.
+    ///
+    /// Returns an error if the NVPTX backend is not compiled into LLVM
+    /// (i.e. `llvm-config --targets-built` does not include NVPTX).
+    pub fn emit_ptx(&self) -> CgResult<String> {
+        // Initialize the NVPTX backend — this is a no-op if already initialized,
+        // and returns false (not an error) if NVPTX was not compiled into LLVM.
+        Target::initialize_nvptx(&InitializationConfig::default());
+
+        // Verify that the NVPTX target is actually available.
+        let nvptx_triple = TargetTriple::create("nvptx64-nvidia-cuda");
+        let nvptx_target = Target::from_triple(&nvptx_triple).map_err(|e| {
+            cg_err(format!(
+                "NVPTX backend not available in this LLVM build: {}. \
+                 Rebuild LLVM with -DLLVM_TARGETS_TO_BUILD=\"NVPTX\" or install \
+                 a full LLVM distribution.",
+                e
+            ))
+        })?;
+
+        // Clone the module so we can modify it for the GPU target without
+        // touching the host module (which may still be needed for the CPU binary).
+        // inkwell's Module does not implement Clone directly, so we round-trip
+        // through LLVM bitcode.
+        let bc = self.module.write_bitcode_to_memory();
+        let gpu_module = self.context
+            .create_module_from_ir(
+                inkwell::memory_buffer::MemoryBuffer::create_from_memory_range(
+                    bc.as_slice(),
+                    "gpu_module_bc",
+                ),
+            )
+            .map_err(|e| cg_err(format!("failed to clone module for GPU: {}", e)))?;
+
+        // Set the target triple and data layout for NVPTX64.
+        gpu_module.set_triple(&nvptx_triple);
+
+        // Create the NVPTX target machine.
+        // sm_80  = Ampere (RTX 30xx / A100) — good baseline; users can override
+        //          by setting DSL_GPU_ARCH env var (e.g., "sm_86", "sm_90").
+        let arch = std::env::var("DSL_GPU_ARCH").unwrap_or_else(|_| "sm_80".to_string());
+        // PTX features: "+ptx70" enables PTX ISA 7.0 (CUDA 11.x+)
+        let ptx_features = std::env::var("DSL_GPU_PTX_FEATURES")
+            .unwrap_or_else(|_| "+ptx70".to_string());
+
+        let machine = nvptx_target
+            .create_target_machine(
+                &nvptx_triple,
+                &arch,
+                &ptx_features,
+                OptimizationLevel::Default,
+                RelocMode::Default,
+                CodeModel::Default,
+            )
+            .ok_or_else(|| cg_err("failed to create NVPTX target machine"))?;
+
+        // Set the data layout to match the target machine.
+        gpu_module.set_data_layout(&machine.get_target_data().get_data_layout());
+
+        // Add nvvm.annotations metadata so CUDA driver recognises kernel entry points.
+        // Format: !nvvm.annotations = !{!N}
+        //         !N = metadata !{<function>, metadata !"kernel", i32 1}
+        let i32_type = self.context.i32_type();
+        let annotations_node_name = "nvvm.annotations";
+        for kernel_name in &self.gpu_kernels {
+            if let Some(fn_val) = gpu_module.get_function(kernel_name) {
+                // Remove the host-only string attribute before emitting PTX.
+                // (NVPTX backend ignores unknown string attributes but let's be clean.)
+                fn_val.remove_string_attribute(AttributeLoc::Function, "dsl-gpu-kernel");
+
+                // Build the metadata node: {fn_ref, "kernel", i32 1}
+                let kernel_md = self.context.metadata_node(&[
+                    fn_val.as_global_value().as_pointer_value().into(),
+                    self.context.metadata_string("kernel").into(),
+                    i32_type.const_int(1, false).into(),
+                ]);
+                gpu_module.add_global_metadata(annotations_node_name, &kernel_md)
+                    .map_err(|e| cg_err(format!("failed to add nvvm.annotations: {}", e)))?;
+            }
+        }
+
+        // Emit PTX assembly into a memory buffer and convert to a String.
+        let ptx_buf = machine
+            .write_to_memory_buffer(&gpu_module, FileType::Assembly)
+            .map_err(|e| cg_err(format!("PTX emission failed: {}", e)))?;
+
+        let ptx = std::str::from_utf8(ptx_buf.as_slice())
+            .map_err(|_| cg_err("PTX output is not valid UTF-8"))?
+            .to_string();
+
+        Ok(ptx)
+    }
+
+    /// Compile all @gpu-annotated functions to a `.ptx` file next to `output_path`.
+    ///
+    /// For example, if `output_path` is `./my_program`, the PTX file is written
+    /// to `./my_program.ptx`.
+    ///
+    /// This is called automatically by `compile_to_binary()` when GPU kernels
+    /// are present.  It is also callable standalone via `--emit-ptx`.
+    pub fn compile_gpu_kernels(&self, output_path: &Path) -> CgResult<()> {
+        let ptx = self.emit_ptx()?;
+        let ptx_path = output_path.with_extension("ptx");
+        std::fs::write(&ptx_path, &ptx)
+            .map_err(|e| cg_err(format!("failed to write PTX file: {}", e)))?;
+        println!(
+            "GPU kernels compiled to: {} ({} kernel{})",
+            ptx_path.display(),
+            self.gpu_kernels.len(),
+            if self.gpu_kernels.len() == 1 { "" } else { "s" }
+        );
+        println!(
+            "  Kernels: {}",
+            self.gpu_kernels.join(", ")
+        );
+        Ok(())
+    }
+
+    /// Check whether a CUDA-capable GPU is available at runtime.
+    ///
+    /// Tries `nvidia-smi` (Linux/Windows) and `system_profiler SPDisplaysDataType`
+    /// (macOS).  Returns `true` if a CUDA device is found, `false` otherwise.
+    /// This is a best-effort check; it is not required for PTX emission.
+    pub fn gpu_available() -> bool {
+        // Try nvidia-smi first (Linux, Windows, WSL)
+        if let Ok(out) = std::process::Command::new("nvidia-smi")
+            .arg("--query-gpu=name")
+            .arg("--format=csv,noheader")
+            .output()
+        {
+            if out.status.success() && !out.stdout.is_empty() {
+                return true;
+            }
+        }
+        // macOS: check system profiler for Metal/CUDA GPUs
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(out) = std::process::Command::new("system_profiler")
+                .arg("SPDisplaysDataType")
+                .output()
+            {
+                let s = String::from_utf8_lossy(&out.stdout);
+                if s.contains("NVIDIA") || s.contains("Metal") {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Find the GC runtime source file, checking several possible locations

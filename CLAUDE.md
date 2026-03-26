@@ -65,7 +65,7 @@ We are building **DSL-Lang**, a new programming language from scratch, designed 
 | Type inference | Done | `src/types/mod.rs`, `src/types/infer.rs` |
 | Interpreter | Done | `src/codegen/mod.rs` |
 | REPL | Done | `src/main.rs` |
-| LLVM codegen | Done (core subset + structs/enums/closures + DWARF debug info) | `src/codegen/llvm.rs` |
+| LLVM codegen | Done (core subset + structs/enums/closures + DWARF debug info + NVPTX/PTX emission) | `src/codegen/llvm.rs` |
 | GC runtime | Done | `runtime/gc.c`, `build.rs` |
 | Package manager | Done (v1 — local path deps) | `dsl-pkg/src/main.rs` |
 | Formatter | Done | `src/fmt/mod.rs` |
@@ -290,6 +290,7 @@ Run individual benchmarks with:
 14. ~~**Higher-order derivatives**~~ — Done. Nested `grad()` calls now work: `grad(fn(x) -> grad(fn(y) -> f(y), y), x)` computes second derivatives. Added `TapeOp::GradNode(point_idx, local_deriv)` which stores `d(grad)/d(point)` computed via central finite differences of the inner grad, allowing the outer backward pass to chain correctly. `trace_expr_on_tape` now handles `Expr::Grad`. 5 new tests (d²x³/dx²=6x, d²x²/dx²=2, d²sin/dx², d²exp/dx²). **Completes v0.5.0.**
 15. ~~**`@gpu` and `@simd` annotations**~~ — Done. Full annotation pipeline: `At` token in lexer, `parse_annotations()` in parser, `Annotation` enum + `annotations` field on `FnDecl` in AST, sema validation (unknown annotations error), interpreter CPU-fallback warning for `@gpu`, LLVM emits `vectorize-loops`/`prefer-vector-width` attributes for `@simd`. 6 new tests. **Completes v0.6.0.**
 16. ~~**Documentation generator**~~ — Done. `--doc` CLI flag emits Markdown or HTML documentation from `##` doc comments placed before `fn`/`struct`/`enum` declarations. `src/doc/mod.rs` implements `generate_markdown()`, `generate_html()`, and lightweight `md_to_html()` with no external deps. Formatter preserves `##` comments. 7 new tests (324 total). **Completes v1.0.0.**
+17. **GPU/NVPTX real kernel dispatch** — In Progress (branch: `feature/gpu-nvptx`). `emit_ptx()` emits PTX assembly from `@gpu`-annotated functions via NVPTX LLVM backend. `compile_to_binary()` auto-emits `.ptx` alongside native binary. `--emit-ptx <file>` CLI flag added. `nvvm.annotations` metadata marks CUDA entry points. `DSL_GPU_ARCH` / `DSL_GPU_PTX_FEATURES` env vars for architecture targeting. Module bitcode round-trip for GPU module isolation. **Begins v0.7.0.** CUDA driver dispatch planned for v0.7.1.
 
 ---
 
