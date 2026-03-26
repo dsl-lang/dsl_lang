@@ -665,6 +665,351 @@ impl InferCtx {
                 Box::new(Ty::Float),
             ),
         });
+
+        // ─── core.math ──────────────────────────────────────────────────────
+        // float -> float (unary)
+        for name in &["floor","ceil","sqrt","cbrt","abs_f","sin","cos","tan",
+                       "asin","acos","atan","log","log2","log10","exp",
+                       "degrees","radians","sign","isnan","isinf"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Float], Box::new(Ty::Float)),
+            });
+        }
+        // (float,float) -> float
+        for name in &["pow_f","atan2","hypot"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Float, Ty::Float], Box::new(Ty::Float)),
+            });
+        }
+        // (int,int) -> int
+        for name in &["gcd","lcm"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Int, Ty::Int], Box::new(Ty::Int)),
+            });
+        }
+        self.env.bind("factorial_i".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Int], Box::new(Ty::Int)),
+        });
+        // clamp(float,float,float) -> float
+        self.env.bind("clamp".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Float,Ty::Float,Ty::Float], Box::new(Ty::Float)),
+        });
+        // round_to(float,int) -> float
+        self.env.bind("round_to".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Float, Ty::Int], Box::new(Ty::Float)),
+        });
+        // () -> float constants
+        for name in &["pi","e_const","inf_const","tau"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![], Box::new(Ty::Float)),
+            });
+        }
+
+        // ─── core.string ────────────────────────────────────────────────────
+        let str_e = self.gen.fresh_id();
+        // (string,string) -> [string]
+        self.env.bind("str_split".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Str, Ty::Str], Box::new(Ty::Array(Box::new(Ty::Str)))),
+        });
+        // ([string],string) -> string
+        self.env.bind("str_join".to_string(), TypeScheme {
+            quantified: vec![str_e], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(str_e))), Ty::Str], Box::new(Ty::Str)),
+        });
+        // string -> string  (unary string ops)
+        for name in &["str_strip","str_lstrip","str_rstrip","str_upper","str_lower",
+                       "str_capitalize","str_reverse"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Str], Box::new(Ty::Str)),
+            });
+        }
+        // (string,string,string) -> string
+        self.env.bind("str_replace".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Str,Ty::Str,Ty::Str], Box::new(Ty::Str)),
+        });
+        // (string,string) -> int
+        self.env.bind("str_find".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Str,Ty::Str], Box::new(Ty::Int)),
+        });
+        self.env.bind("str_count".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Str,Ty::Str], Box::new(Ty::Int)),
+        });
+        // (string,string) -> bool
+        for name in &["str_contains","str_startswith","str_endswith"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Str,Ty::Str], Box::new(Ty::Bool)),
+            });
+        }
+        // (string,int) -> string
+        self.env.bind("str_repeat".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Str,Ty::Int], Box::new(Ty::Str)),
+        });
+        self.env.bind("str_trim_to".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Str,Ty::Int], Box::new(Ty::Str)),
+        });
+        // (string,int,string) -> string
+        for name in &["str_pad_left","str_pad_right"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Str,Ty::Int,Ty::Str], Box::new(Ty::Str)),
+            });
+        }
+        // string -> bool
+        for name in &["str_is_numeric","str_is_alpha"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Str], Box::new(Ty::Bool)),
+            });
+        }
+        // string -> [string]
+        for name in &["str_chars","str_words","str_lines"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Str], Box::new(Ty::Array(Box::new(Ty::Str)))),
+            });
+        }
+        // string -> [int]
+        self.env.bind("str_to_bytes".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Str], Box::new(Ty::Array(Box::new(Ty::Int)))),
+        });
+        // [int] -> string
+        self.env.bind("str_from_bytes".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Int))], Box::new(Ty::Str)),
+        });
+
+        // ─── core.datetime ──────────────────────────────────────────────────
+        // () -> string
+        for name in &["dt_now","dt_today"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![], Box::new(Ty::Str)),
+            });
+        }
+        // string -> int
+        for name in &["dt_parse","dt_timestamp"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Str], Box::new(Ty::Int)),
+            });
+        }
+        // (int,string) -> string
+        self.env.bind("dt_format".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Int, Ty::Str], Box::new(Ty::Str)),
+        });
+        // (int,int) -> int
+        for name in &["dt_diff_days","dt_diff_secs","dt_add_days","dt_sub_days",
+                       "dt_add_hours","dt_sub_hours"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Int, Ty::Int], Box::new(Ty::Int)),
+            });
+        }
+        // int -> string
+        self.env.bind("dt_from_timestamp".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Int], Box::new(Ty::Str)),
+        });
+        // int -> int
+        for name in &["dt_year","dt_month","dt_day","dt_hour","dt_minute","dt_second","dt_weekday"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Int], Box::new(Ty::Int)),
+            });
+        }
+        // int -> bool
+        self.env.bind("dt_is_leap_year".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Int], Box::new(Ty::Bool)),
+        });
+        // (int,int) -> int
+        self.env.bind("dt_days_in_month".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Int, Ty::Int], Box::new(Ty::Int)),
+        });
+
+        // ─── core.collections ───────────────────────────────────────────────
+        let coll_e = self.gen.fresh_id();
+        let coll_f = self.gen.fresh_id();
+        // counter([a]) -> [[a]]  (simplified: array of arrays)
+        self.env.bind("counter".to_string(), TypeScheme {
+            quantified: vec![coll_e], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(coll_e)))],
+                       Box::new(Ty::Array(Box::new(Ty::Array(Box::new(Ty::Var(coll_e))))))),
+        });
+        // group_by([a], fn) -> [[a]]
+        let gb_a = self.gen.fresh_id(); let gb_b = self.gen.fresh_id();
+        self.env.bind("group_by".to_string(), TypeScheme {
+            quantified: vec![gb_a, gb_b], shape_quantified: vec![],
+            ty: Ty::Fn(
+                vec![Ty::Array(Box::new(Ty::Var(gb_a))),
+                     Ty::Fn(vec![Ty::Var(gb_a)], Box::new(Ty::Var(gb_b)))],
+                Box::new(Ty::Array(Box::new(Ty::Array(Box::new(Ty::Var(gb_a))))))),
+        });
+        // zip_arrays([a],[b]) -> [[a]]  (simplified)
+        let za = self.gen.fresh_id();
+        self.env.bind("zip_arrays".to_string(), TypeScheme {
+            quantified: vec![za], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(za))), Ty::Array(Box::new(Ty::Var(za)))],
+                       Box::new(Ty::Array(Box::new(Ty::Array(Box::new(Ty::Var(za))))))),
+        });
+        // unzip([[a]]) -> [[a]]
+        let uz = self.gen.fresh_id();
+        self.env.bind("unzip".to_string(), TypeScheme {
+            quantified: vec![uz], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(uz)))],
+                       Box::new(Ty::Array(Box::new(Ty::Var(uz))))),
+        });
+        // flatten_deep([a]) -> [a]
+        self.env.bind("flatten_deep".to_string(), TypeScheme {
+            quantified: vec![coll_f], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(coll_f)))],
+                       Box::new(Ty::Array(Box::new(Ty::Var(coll_f))))),
+        });
+        // unique([a]) -> [a]
+        let uniq = self.gen.fresh_id();
+        self.env.bind("unique".to_string(), TypeScheme {
+            quantified: vec![uniq], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(uniq)))],
+                       Box::new(Ty::Array(Box::new(Ty::Var(uniq))))),
+        });
+        // chunk([a],int) -> [[a]]
+        let ck = self.gen.fresh_id();
+        self.env.bind("chunk".to_string(), TypeScheme {
+            quantified: vec![ck], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(ck))), Ty::Int],
+                       Box::new(Ty::Array(Box::new(Ty::Array(Box::new(Ty::Var(ck))))))),
+        });
+        // windows([a],int) -> [[a]]
+        let wn = self.gen.fresh_id();
+        self.env.bind("windows".to_string(), TypeScheme {
+            quantified: vec![wn], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(wn))), Ty::Int],
+                       Box::new(Ty::Array(Box::new(Ty::Array(Box::new(Ty::Var(wn))))))),
+        });
+        // take/drop_n([a],int) -> [a]
+        for name in &["take","drop_n"] {
+            let td = self.gen.fresh_id();
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![td], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(td))), Ty::Int],
+                           Box::new(Ty::Array(Box::new(Ty::Var(td))))),
+            });
+        }
+        // take_while/drop_while([a], fn(a)->bool) -> [a]
+        for name in &["take_while","drop_while"] {
+            let tw = self.gen.fresh_id();
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![tw], shape_quantified: vec![],
+                ty: Ty::Fn(
+                    vec![Ty::Array(Box::new(Ty::Var(tw))),
+                         Ty::Fn(vec![Ty::Var(tw)], Box::new(Ty::Bool))],
+                    Box::new(Ty::Array(Box::new(Ty::Var(tw))))),
+            });
+        }
+        // partition([a], fn(a)->bool) -> [[a],[a]]
+        let pt = self.gen.fresh_id();
+        self.env.bind("partition".to_string(), TypeScheme {
+            quantified: vec![pt], shape_quantified: vec![],
+            ty: Ty::Fn(
+                vec![Ty::Array(Box::new(Ty::Var(pt))),
+                     Ty::Fn(vec![Ty::Var(pt)], Box::new(Ty::Bool))],
+                Box::new(Ty::Array(Box::new(Ty::Array(Box::new(Ty::Var(pt))))))),
+        });
+        // frequency([a]) -> [[a]]
+        let fr = self.gen.fresh_id();
+        self.env.bind("frequency".to_string(), TypeScheme {
+            quantified: vec![fr], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(fr)))],
+                       Box::new(Ty::Array(Box::new(Ty::Array(Box::new(Ty::Var(fr))))))),
+        });
+        // sorted_by_key/min_by/max_by([a], fn(a)->b) -> [a] or a
+        let sk_a = self.gen.fresh_id(); let sk_b = self.gen.fresh_id();
+        self.env.bind("sorted_by_key".to_string(), TypeScheme {
+            quantified: vec![sk_a, sk_b], shape_quantified: vec![],
+            ty: Ty::Fn(
+                vec![Ty::Array(Box::new(Ty::Var(sk_a))),
+                     Ty::Fn(vec![Ty::Var(sk_a)], Box::new(Ty::Var(sk_b)))],
+                Box::new(Ty::Array(Box::new(Ty::Var(sk_a))))),
+        });
+        for name in &["min_by","max_by"] {
+            let mb_a = self.gen.fresh_id(); let mb_b = self.gen.fresh_id();
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![mb_a, mb_b], shape_quantified: vec![],
+                ty: Ty::Fn(
+                    vec![Ty::Array(Box::new(Ty::Var(mb_a))),
+                         Ty::Fn(vec![Ty::Var(mb_a)], Box::new(Ty::Var(mb_b)))],
+                    Box::new(Ty::Var(mb_a))),
+            });
+        }
+        // enumerate_array([a]) -> [[a]]
+        let en = self.gen.fresh_id();
+        self.env.bind("enumerate_array".to_string(), TypeScheme {
+            quantified: vec![en], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(en)))],
+                       Box::new(Ty::Array(Box::new(Ty::Array(Box::new(Ty::Var(en))))))),
+        });
+        // interleave([a],[a]) -> [a]
+        let il = self.gen.fresh_id();
+        self.env.bind("interleave".to_string(), TypeScheme {
+            quantified: vec![il], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(il))), Ty::Array(Box::new(Ty::Var(il)))],
+                       Box::new(Ty::Array(Box::new(Ty::Var(il))))),
+        });
+        // dict builtins: use Array as dict type
+        let dc = self.gen.fresh_id();
+        self.env.bind("dict_new".to_string(), TypeScheme {
+            quantified: vec![dc], shape_quantified: vec![],
+            ty: Ty::Fn(vec![], Box::new(Ty::Array(Box::new(Ty::Var(dc))))),
+        });
+        let dg_k = self.gen.fresh_id(); let dg_v = self.gen.fresh_id();
+        self.env.bind("dict_get".to_string(), TypeScheme {
+            quantified: vec![dg_k, dg_v], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(dg_k))), Ty::Var(dg_k)],
+                       Box::new(Ty::Var(dg_v))),
+        });
+        let ds_k = self.gen.fresh_id(); let ds_v = self.gen.fresh_id();
+        self.env.bind("dict_set".to_string(), TypeScheme {
+            quantified: vec![ds_k, ds_v], shape_quantified: vec![],
+            ty: Ty::Fn(
+                vec![Ty::Array(Box::new(Ty::Var(ds_k))), Ty::Var(ds_k), Ty::Var(ds_v)],
+                Box::new(Ty::Array(Box::new(Ty::Var(ds_k))))),
+        });
+        let dkeys = self.gen.fresh_id();
+        self.env.bind("dict_keys".to_string(), TypeScheme {
+            quantified: vec![dkeys], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(dkeys)))],
+                       Box::new(Ty::Array(Box::new(Ty::Var(dkeys))))),
+        });
+        let dvals = self.gen.fresh_id();
+        self.env.bind("dict_values".to_string(), TypeScheme {
+            quantified: vec![dvals], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(dvals)))],
+                       Box::new(Ty::Array(Box::new(Ty::Var(dvals))))),
+        });
+        let dh = self.gen.fresh_id();
+        self.env.bind("dict_has".to_string(), TypeScheme {
+            quantified: vec![dh], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(dh))), Ty::Var(dh)],
+                       Box::new(Ty::Bool)),
+        });
     }
 
     fn error(&mut self, message: String, span: Option<Span>) {

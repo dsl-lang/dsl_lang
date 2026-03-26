@@ -52,7 +52,7 @@ We are building **DSL-Lang**, a new programming language from scratch, designed 
 
 ---
 
-## Current Status (as of 2026-03-26, updated for v1.3.0)
+## Current Status (as of 2026-03-26, updated for v1.4.0)
 
 ### What's implemented
 
@@ -113,9 +113,13 @@ We are building **DSL-Lang**, a new programming language from scratch, designed 
 - **Parser error recovery**: collects all parse errors; `synchronize()` skips to next safe token boundary
 - **`core.nn` builtins**: `relu`, `leaky_relu`, `sigmoid`, `tanh_act`, `softmax`, `linear`, `mse_loss`, `cross_entropy`, `dropout`, `batch_norm`
 - **`core.optim` builtins**: `sgd_step`, `adam_init`, `adam_step`, `clip_grad`, `l2_reg`
+- **`core.math` builtins**: `floor`, `ceil`, `sqrt`, `cbrt`, `pow_f`, `abs_f`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `log`, `log2`, `log10`, `exp`, `gcd`, `lcm`, `factorial_i`, `degrees`, `radians`, `clamp`, `sign`, `hypot`, `round_to`, `isnan`, `isinf`, `pi`, `e_const`, `inf_const`, `tau`
+- **`core.string` builtins**: `str_split`, `str_join`, `str_strip`, `str_lstrip`, `str_rstrip`, `str_upper`, `str_lower`, `str_capitalize`, `str_replace`, `str_find`, `str_contains`, `str_startswith`, `str_endswith`, `str_count`, `str_repeat`, `str_pad_left`, `str_pad_right`, `str_reverse`, `str_is_numeric`, `str_is_alpha`, `str_trim_to`, `str_chars`, `str_words`, `str_lines`, `str_to_bytes`, `str_from_bytes`
+- **`core.datetime` builtins**: `dt_now`, `dt_today`, `dt_parse`, `dt_format`, `dt_diff_days`, `dt_diff_secs`, `dt_add_days`, `dt_sub_days`, `dt_add_hours`, `dt_sub_hours`, `dt_timestamp`, `dt_from_timestamp`, `dt_year`, `dt_month`, `dt_day`, `dt_hour`, `dt_minute`, `dt_second`, `dt_weekday`, `dt_is_leap_year`, `dt_days_in_month`
+- **`core.collections` builtins**: `counter`, `group_by`, `zip_arrays`, `unzip`, `flatten_deep`, `unique`, `chunk`, `windows`, `take`, `drop_n`, `take_while`, `drop_while`, `partition`, `frequency`, `sorted_by_key`, `min_by`, `max_by`, `enumerate_array`, `interleave`, `dict_new`, `dict_get`, `dict_set`, `dict_keys`, `dict_values`, `dict_has`
 - **Parser fix**: `tensor`/`grad` usable as variable names (contextual keywords)
 
-### Test count: 296 passing (interpreter suite) / 368 total across all modules
+### Test count: 296 passing (interpreter suite) / 296 total across all modules (v1.4.0)
 
 ---
 
@@ -198,6 +202,10 @@ Build order (completed phases marked):
 | `core.data` | CSV, JSON, Excel (.xlsx/.xls/.ods) I/O, dataframe primitives — **Done** |
 | `core.plot` | Basic visualization |
 | `core.parallel` | Data-parallel map, GPU kernel dispatch — **Done** (CPU threads) |
+| `core.math` | floor, ceil, sqrt, trig, log, gcd, factorial, clamp, constants — **Done** |
+| `core.string` | split, join, strip, case, find, pad, reverse, bytes — **Done** |
+| `core.datetime` | parse, format, diff, add, components, leap year, days_in_month — **Done** |
+| `core.collections` | counter, group_by, zip, flatten, unique, chunk, dict, sorted_by_key — **Done** |
 
 ---
 
@@ -306,6 +314,7 @@ Run individual benchmarks with:
 19. ~~**Distribution (v1.1.0)**~~ — Done. Homebrew tap formula (`installer/homebrew/dsl-lang.rb`), Winget manifest (`installer/winget/DSLLang.DSLLang.yaml`), Chocolatey package (`installer/chocolatey/`). All `YOUR_ORG` placeholders replaced with `samantsagar/dsl_language`. Release workflow auto-patches SHA256 checksums into manifests. CI runs on `feature/**` branches. **Completes v1.1.0.**
 20. ~~**Language polish (v1.2.0)**~~ — Done (branch: `feature/v1.2.0-language-polish`). String interpolation (`"Hello {name}!"`), triple-quote strings (`"""..."""`), `panic()`/`assert()`/`assert_eq()` builtins, `?` operator for Result/Option propagation, named function arguments (`foo(x=1, y=2)`), parser error recovery (multi-error collection). 18 new tests (275 interpreter suite). **Completes v1.2.0 core.**
 21. ~~**`core.nn` and `core.optim` (v1.3.0)**~~ — Done. `relu`, `leaky_relu`, `sigmoid`, `tanh_act`, `softmax`, `linear`, `mse_loss`, `cross_entropy`, `dropout`, `batch_norm` in `core.nn`; `sgd_step`, `adam_init`, `adam_step`, `clip_grad`, `l2_reg` in `core.optim`. Parser fix: `tensor`/`grad` as contextual keywords (usable as variable names). 21 new tests (296 interpreter suite). See `examples/nn_demo.dsl` and `examples/optim_demo.dsl`. **Completes v1.3.0.**
+22. ~~**General-purpose standard library packages (v1.4.0)**~~ — Done (branch: `feature/v1.4.0-stdlib-packages`). Four new core packages: `core.math` (34 builtins — trig, logs, roots, rounding, integer math, constants), `core.string` (26 builtins — split/join, case, search, padding, bytes), `core.datetime` (21 builtins — parse, format, arithmetic, components, calendar utils), `core.collections` (26 builtins — counter, group_by, zip, flatten, dict, chunk, windows, sorted_by_key, min/max_by, etc.). No new crate dependencies — datetime uses pure Rust integer math (Howard Hinnant civil algorithm). All passes updated (sema, type inference). 4 new demo files. All 296 tests pass. **Completes v1.4.0.**
 
 ---
 

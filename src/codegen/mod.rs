@@ -675,6 +675,60 @@ fn value_to_json(val: &Value) -> serde_json::Value {
     }
 }
 
+/// Convert Unix epoch seconds to (year, month, day, hour, minute, second) UTC.
+/// No external crate needed — pure arithmetic.
+fn secs_to_ymd_hms(secs: u64) -> (u32, u32, u32, u32, u32, u32) {
+    let s   = secs % 60;
+    let min = (secs / 60) % 60;
+    let h   = (secs / 3600) % 24;
+    // Days since 1970-01-01
+    let days = secs / 86400;
+    // Shift to 2000-03-01 epoch for simpler leap-year math (algorithm by Tomohiko Sakamoto / public domain)
+    // Using the civil_from_days algorithm (Howard Hinnant, public domain)
+    let z    = days as i64 + 719468;
+    let era  = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe  = (z - era * 146097) as u64;
+    let yoe  = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y    = yoe as i64 + era * 400;
+    let doy  = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp   = (5 * doy + 2) / 153;
+    let d    = doy - (153 * mp + 2) / 5 + 1;
+    let m    = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y    = if m <= 2 { y + 1 } else { y };
+    (y as u32, m as u32, d as u32, h as u32, min as u32, s as u32)
+}
+
+/// Parse "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM:SS[Z]" into Unix epoch seconds.
+fn parse_iso_datetime(s: &str) -> Option<u64> {
+    let s = s.trim().trim_end_matches('Z');
+    let (date_part, time_part) = if let Some(pos) = s.find('T') {
+        (&s[..pos], Some(&s[pos + 1..]))
+    } else {
+        (s, None)
+    };
+    let parts: Vec<&str> = date_part.split('-').collect();
+    if parts.len() != 3 { return None; }
+    let y: u64 = parts[0].parse().ok()?;
+    let m: u64 = parts[1].parse().ok()?;
+    let d: u64 = parts[2].parse().ok()?;
+    // Days since epoch using the same civil algorithm in reverse
+    let (h, mi, sec): (u64, u64, u64) = if let Some(t) = time_part {
+        let tp: Vec<&str> = t.split(':').collect();
+        if tp.len() != 3 { return None; }
+        (tp[0].parse().ok()?, tp[1].parse().ok()?, tp[2].parse().ok()?)
+    } else { (0, 0, 0) };
+    // days_from_civil (Howard Hinnant, public domain)
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe;
+    // Subtract epoch offset (719468 days from year 0 to 1970-01-01 in this algorithm)
+    let days_since_epoch = days.checked_sub(719468)?;
+    Some(days_since_epoch * 86400 + h * 3600 + mi * 60 + sec)
+}
+
 fn core_module_exports(module: &str) -> Option<&'static [&'static str]> {
     match module {
         "core.tensor" => Some(&[
@@ -707,6 +761,44 @@ fn core_module_exports(module: &str) -> Option<&'static [&'static str]> {
         ]),
         "core.optim" => Some(&[
             "sgd_step", "adam_init", "adam_step", "clip_grad", "l2_reg",
+        ]),
+        "core.math" => Some(&[
+            "floor", "ceil", "sqrt", "cbrt", "pow_f", "abs_f",
+            "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+            "log", "log2", "log10", "exp",
+            "gcd", "lcm", "factorial_i",
+            "degrees", "radians",
+            "clamp", "sign", "hypot", "round_to",
+            "isnan", "isinf",
+            "pi", "e_const", "inf_const", "tau",
+        ]),
+        "core.string" => Some(&[
+            "str_split", "str_join", "str_strip", "str_lstrip", "str_rstrip",
+            "str_upper", "str_lower", "str_capitalize", "str_replace",
+            "str_find", "str_contains", "str_startswith", "str_endswith",
+            "str_count", "str_repeat", "str_pad_left", "str_pad_right",
+            "str_reverse", "str_is_numeric", "str_is_alpha",
+            "str_trim_to", "str_chars", "str_words", "str_lines",
+            "str_to_bytes", "str_from_bytes",
+        ]),
+        "core.datetime" => Some(&[
+            "dt_now", "dt_today",
+            "dt_parse", "dt_format",
+            "dt_diff_days", "dt_diff_secs",
+            "dt_add_days", "dt_sub_days",
+            "dt_add_hours", "dt_sub_hours",
+            "dt_timestamp", "dt_from_timestamp",
+            "dt_year", "dt_month", "dt_day",
+            "dt_hour", "dt_minute", "dt_second",
+            "dt_weekday", "dt_is_leap_year", "dt_days_in_month",
+        ]),
+        "core.collections" => Some(&[
+            "counter", "group_by", "zip_arrays", "unzip",
+            "flatten_deep", "unique", "chunk", "windows",
+            "take", "drop_n", "take_while", "drop_while",
+            "partition", "frequency", "sorted_by_key",
+            "min_by", "max_by", "enumerate_array", "interleave",
+            "dict_new", "dict_get", "dict_set", "dict_keys", "dict_values", "dict_has",
         ]),
         _ => None,
     }
@@ -745,7 +837,41 @@ impl Interpreter {
             "relu", "leaky_relu", "sigmoid", "tanh_act", "softmax",
             "linear", "mse_loss", "cross_entropy", "dropout", "batch_norm",
             // core.optim
-            "sgd_step", "adam_init", "adam_step", "clip_grad", "l2_reg"] {
+            "sgd_step", "adam_init", "adam_step", "clip_grad", "l2_reg",
+            // core.math
+            "floor", "ceil", "sqrt", "cbrt", "pow_f", "abs_f",
+            "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+            "log", "log2", "log10", "exp",
+            "gcd", "lcm", "factorial_i",
+            "degrees", "radians",
+            "clamp", "sign", "hypot", "round_to",
+            "isnan", "isinf",
+            "pi", "e_const", "inf_const", "tau",
+            // core.string
+            "str_split", "str_join", "str_strip", "str_lstrip", "str_rstrip",
+            "str_upper", "str_lower", "str_capitalize", "str_replace",
+            "str_find", "str_contains", "str_startswith", "str_endswith",
+            "str_count", "str_repeat", "str_pad_left", "str_pad_right",
+            "str_reverse", "str_is_numeric", "str_is_alpha",
+            "str_trim_to", "str_chars", "str_words", "str_lines",
+            "str_to_bytes", "str_from_bytes",
+            // core.datetime
+            "dt_now", "dt_today",
+            "dt_parse", "dt_format",
+            "dt_diff_days", "dt_diff_secs",
+            "dt_add_days", "dt_sub_days",
+            "dt_add_hours", "dt_sub_hours",
+            "dt_timestamp", "dt_from_timestamp",
+            "dt_year", "dt_month", "dt_day",
+            "dt_hour", "dt_minute", "dt_second",
+            "dt_weekday", "dt_is_leap_year", "dt_days_in_month",
+            // core.collections
+            "counter", "group_by", "zip_arrays", "unzip",
+            "flatten_deep", "unique", "chunk", "windows",
+            "take", "drop_n", "take_while", "drop_while",
+            "partition", "frequency", "sorted_by_key",
+            "min_by", "max_by", "enumerate_array", "interleave",
+            "dict_new", "dict_get", "dict_set", "dict_keys", "dict_values", "dict_has"] {
             env_set(&mut self.env, name.to_string(), Value::Builtin(name.to_string()));
         }
 
@@ -3200,6 +3326,810 @@ impl Interpreter {
                     }
                     _ => Err(self.err("l2_reg: first argument must be a tensor".into())),
                 }
+            }
+
+            // ─────────────────────────────────────────────────────────────────
+            // core.math
+            // ─────────────────────────────────────────────────────────────────
+
+            "floor" => {
+                if args.len() != 1 { return Err(self.err(format!("floor() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::Float(f) => Ok(Value::Float(f.floor())),
+                    Value::Int(i) => Ok(Value::Int(*i)),
+                    _ => Err(self.err("floor() expects a number".into())),
+                }
+            }
+            "ceil" => {
+                if args.len() != 1 { return Err(self.err(format!("ceil() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::Float(f) => Ok(Value::Float(f.ceil())),
+                    Value::Int(i) => Ok(Value::Int(*i)),
+                    _ => Err(self.err("ceil() expects a number".into())),
+                }
+            }
+            "sqrt" => {
+                if args.len() != 1 { return Err(self.err(format!("sqrt() takes 1 argument, got {}", args.len()))); }
+                let x = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("sqrt() expects a number".into())) };
+                Ok(Value::Float(x.sqrt()))
+            }
+            "cbrt" => {
+                if args.len() != 1 { return Err(self.err(format!("cbrt() takes 1 argument, got {}", args.len()))); }
+                let x = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("cbrt() expects a number".into())) };
+                Ok(Value::Float(x.cbrt()))
+            }
+            "pow_f" => {
+                if args.len() != 2 { return Err(self.err(format!("pow_f() takes 2 arguments, got {}", args.len()))); }
+                let base = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("pow_f() expects numbers".into())) };
+                let exp  = match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("pow_f() expects numbers".into())) };
+                Ok(Value::Float(base.powf(exp)))
+            }
+            "abs_f" => {
+                if args.len() != 1 { return Err(self.err(format!("abs_f() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::Float(f) => Ok(Value::Float(f.abs())),
+                    Value::Int(i)   => Ok(Value::Int(i.abs())),
+                    _ => Err(self.err("abs_f() expects a number".into())),
+                }
+            }
+            "sin" => {
+                if args.len() != 1 { return Err(self.err(format!("sin() takes 1 argument, got {}", args.len()))); }
+                let x = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("sin() expects a number".into())) };
+                Ok(Value::Float(x.sin()))
+            }
+            "cos" => {
+                if args.len() != 1 { return Err(self.err(format!("cos() takes 1 argument, got {}", args.len()))); }
+                let x = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("cos() expects a number".into())) };
+                Ok(Value::Float(x.cos()))
+            }
+            "tan" => {
+                if args.len() != 1 { return Err(self.err(format!("tan() takes 1 argument, got {}", args.len()))); }
+                let x = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("tan() expects a number".into())) };
+                Ok(Value::Float(x.tan()))
+            }
+            "asin" => {
+                if args.len() != 1 { return Err(self.err(format!("asin() takes 1 argument, got {}", args.len()))); }
+                let x = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("asin() expects a number".into())) };
+                Ok(Value::Float(x.asin()))
+            }
+            "acos" => {
+                if args.len() != 1 { return Err(self.err(format!("acos() takes 1 argument, got {}", args.len()))); }
+                let x = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("acos() expects a number".into())) };
+                Ok(Value::Float(x.acos()))
+            }
+            "atan" => {
+                if args.len() != 1 { return Err(self.err(format!("atan() takes 1 argument, got {}", args.len()))); }
+                let x = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("atan() expects a number".into())) };
+                Ok(Value::Float(x.atan()))
+            }
+            "atan2" => {
+                if args.len() != 2 { return Err(self.err(format!("atan2() takes 2 arguments, got {}", args.len()))); }
+                let y = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("atan2() expects numbers".into())) };
+                let x = match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("atan2() expects numbers".into())) };
+                Ok(Value::Float(y.atan2(x)))
+            }
+            "log" => {
+                if args.len() != 1 { return Err(self.err(format!("log() takes 1 argument (natural log), got {}", args.len()))); }
+                let x = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("log() expects a number".into())) };
+                Ok(Value::Float(x.ln()))
+            }
+            "log2" => {
+                if args.len() != 1 { return Err(self.err(format!("log2() takes 1 argument, got {}", args.len()))); }
+                let x = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("log2() expects a number".into())) };
+                Ok(Value::Float(x.log2()))
+            }
+            "log10" => {
+                if args.len() != 1 { return Err(self.err(format!("log10() takes 1 argument, got {}", args.len()))); }
+                let x = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("log10() expects a number".into())) };
+                Ok(Value::Float(x.log10()))
+            }
+            "exp" => {
+                if args.len() != 1 { return Err(self.err(format!("exp() takes 1 argument, got {}", args.len()))); }
+                let x = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("exp() expects a number".into())) };
+                Ok(Value::Float(x.exp()))
+            }
+            "gcd" => {
+                if args.len() != 2 { return Err(self.err(format!("gcd() takes 2 arguments, got {}", args.len()))); }
+                let mut a = match &args[0] { Value::Int(i) => i.abs(), _ => return Err(self.err("gcd() expects integers".into())) };
+                let mut b = match &args[1] { Value::Int(i) => i.abs(), _ => return Err(self.err("gcd() expects integers".into())) };
+                while b != 0 { let t = b; b = a % b; a = t; }
+                Ok(Value::Int(a))
+            }
+            "lcm" => {
+                if args.len() != 2 { return Err(self.err(format!("lcm() takes 2 arguments, got {}", args.len()))); }
+                let a = match &args[0] { Value::Int(i) => i.abs(), _ => return Err(self.err("lcm() expects integers".into())) };
+                let b = match &args[1] { Value::Int(i) => i.abs(), _ => return Err(self.err("lcm() expects integers".into())) };
+                if a == 0 || b == 0 { return Ok(Value::Int(0)); }
+                let mut ga = a; let mut gb = b;
+                while gb != 0 { let t = gb; gb = ga % gb; ga = t; }
+                Ok(Value::Int(a / ga * b))
+            }
+            "factorial_i" => {
+                if args.len() != 1 { return Err(self.err(format!("factorial_i() takes 1 argument, got {}", args.len()))); }
+                let n = match &args[0] { Value::Int(i) => *i, _ => return Err(self.err("factorial_i() expects a non-negative integer".into())) };
+                if n < 0 { return Err(self.err("factorial_i() argument must be >= 0".into())); }
+                let mut result: i64 = 1;
+                for k in 2..=(n as i64) { result = result.saturating_mul(k); }
+                Ok(Value::Int(result))
+            }
+            "degrees" => {
+                if args.len() != 1 { return Err(self.err(format!("degrees() takes 1 argument, got {}", args.len()))); }
+                let x = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("degrees() expects a number".into())) };
+                Ok(Value::Float(x.to_degrees()))
+            }
+            "radians" => {
+                if args.len() != 1 { return Err(self.err(format!("radians() takes 1 argument, got {}", args.len()))); }
+                let x = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("radians() expects a number".into())) };
+                Ok(Value::Float(x.to_radians()))
+            }
+            "clamp" => {
+                if args.len() != 3 { return Err(self.err(format!("clamp() takes 3 arguments, got {}", args.len()))); }
+                let val = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("clamp() expects numbers".into())) };
+                let lo  = match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("clamp() expects numbers".into())) };
+                let hi  = match &args[2] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("clamp() expects numbers".into())) };
+                Ok(Value::Float(val.max(lo).min(hi)))
+            }
+            "sign" => {
+                if args.len() != 1 { return Err(self.err(format!("sign() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::Float(f) => Ok(Value::Float(f.signum())),
+                    Value::Int(i)   => Ok(Value::Int(i.signum())),
+                    _ => Err(self.err("sign() expects a number".into())),
+                }
+            }
+            "hypot" => {
+                if args.len() != 2 { return Err(self.err(format!("hypot() takes 2 arguments, got {}", args.len()))); }
+                let x = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("hypot() expects numbers".into())) };
+                let y = match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("hypot() expects numbers".into())) };
+                Ok(Value::Float(x.hypot(y)))
+            }
+            "round_to" => {
+                if args.len() != 2 { return Err(self.err(format!("round_to() takes 2 arguments, got {}", args.len()))); }
+                let x      = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("round_to() expects a number".into())) };
+                let places = match &args[1] { Value::Int(i) => *i, _ => return Err(self.err("round_to() second arg must be an integer".into())) };
+                let factor = 10f64.powi(places as i32);
+                Ok(Value::Float((x * factor).round() / factor))
+            }
+            "isnan" => {
+                if args.len() != 1 { return Err(self.err(format!("isnan() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::Float(f) => Ok(Value::Bool(f.is_nan())),
+                    Value::Int(_)   => Ok(Value::Bool(false)),
+                    _ => Err(self.err("isnan() expects a number".into())),
+                }
+            }
+            "isinf" => {
+                if args.len() != 1 { return Err(self.err(format!("isinf() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::Float(f) => Ok(Value::Bool(f.is_infinite())),
+                    Value::Int(_)   => Ok(Value::Bool(false)),
+                    _ => Err(self.err("isinf() expects a number".into())),
+                }
+            }
+            "pi" => {
+                if !args.is_empty() { return Err(self.err("pi() takes no arguments".into())); }
+                Ok(Value::Float(std::f64::consts::PI))
+            }
+            "e_const" => {
+                if !args.is_empty() { return Err(self.err("e_const() takes no arguments".into())); }
+                Ok(Value::Float(std::f64::consts::E))
+            }
+            "inf_const" => {
+                if !args.is_empty() { return Err(self.err("inf_const() takes no arguments".into())); }
+                Ok(Value::Float(f64::INFINITY))
+            }
+            "tau" => {
+                if !args.is_empty() { return Err(self.err("tau() takes no arguments".into())); }
+                Ok(Value::Float(std::f64::consts::TAU))
+            }
+
+            // ─────────────────────────────────────────────────────────────────
+            // core.string
+            // ─────────────────────────────────────────────────────────────────
+
+            "str_split" => {
+                if args.len() != 2 { return Err(self.err(format!("str_split() takes 2 arguments, got {}", args.len()))); }
+                let s   = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("str_split() first arg must be a string".into())) };
+                let sep = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("str_split() second arg must be a string".into())) };
+                let parts: Vec<Value> = if sep.is_empty() {
+                    s.chars().map(|c| Value::String(c.to_string())).collect()
+                } else {
+                    s.split(sep.as_str()).map(|p| Value::String(p.to_string())).collect()
+                };
+                Ok(Value::Array(parts))
+            }
+            "str_join" => {
+                if args.len() != 2 { return Err(self.err(format!("str_join() takes 2 arguments, got {}", args.len()))); }
+                let arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("str_join() first arg must be an array".into())) };
+                let sep = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("str_join() second arg must be a string".into())) };
+                let parts: Vec<String> = arr.iter().map(|v| match v {
+                    Value::String(s) => s.clone(),
+                    other => format!("{}", other),
+                }).collect();
+                Ok(Value::String(parts.join(&sep)))
+            }
+            "str_strip" => {
+                if args.len() != 1 { return Err(self.err(format!("str_strip() takes 1 argument, got {}", args.len()))); }
+                match &args[0] { Value::String(s) => Ok(Value::String(s.trim().to_string())), _ => Err(self.err("str_strip() expects a string".into())) }
+            }
+            "str_lstrip" => {
+                if args.len() != 1 { return Err(self.err(format!("str_lstrip() takes 1 argument, got {}", args.len()))); }
+                match &args[0] { Value::String(s) => Ok(Value::String(s.trim_start().to_string())), _ => Err(self.err("str_lstrip() expects a string".into())) }
+            }
+            "str_rstrip" => {
+                if args.len() != 1 { return Err(self.err(format!("str_rstrip() takes 1 argument, got {}", args.len()))); }
+                match &args[0] { Value::String(s) => Ok(Value::String(s.trim_end().to_string())), _ => Err(self.err("str_rstrip() expects a string".into())) }
+            }
+            "str_upper" => {
+                if args.len() != 1 { return Err(self.err(format!("str_upper() takes 1 argument, got {}", args.len()))); }
+                match &args[0] { Value::String(s) => Ok(Value::String(s.to_uppercase())), _ => Err(self.err("str_upper() expects a string".into())) }
+            }
+            "str_lower" => {
+                if args.len() != 1 { return Err(self.err(format!("str_lower() takes 1 argument, got {}", args.len()))); }
+                match &args[0] { Value::String(s) => Ok(Value::String(s.to_lowercase())), _ => Err(self.err("str_lower() expects a string".into())) }
+            }
+            "str_capitalize" => {
+                if args.len() != 1 { return Err(self.err(format!("str_capitalize() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::String(s) => {
+                        let mut c = s.chars();
+                        let result = match c.next() {
+                            None => String::new(),
+                            Some(first) => first.to_uppercase().to_string() + &c.as_str().to_lowercase(),
+                        };
+                        Ok(Value::String(result))
+                    }
+                    _ => Err(self.err("str_capitalize() expects a string".into()))
+                }
+            }
+            "str_replace" => {
+                if args.len() != 3 { return Err(self.err(format!("str_replace() takes 3 arguments, got {}", args.len()))); }
+                let s    = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("str_replace() first arg must be a string".into())) };
+                let from = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("str_replace() second arg must be a string".into())) };
+                let to   = match &args[2] { Value::String(s) => s.clone(), _ => return Err(self.err("str_replace() third arg must be a string".into())) };
+                Ok(Value::String(s.replace(from.as_str(), &to)))
+            }
+            "str_find" => {
+                if args.len() != 2 { return Err(self.err(format!("str_find() takes 2 arguments, got {}", args.len()))); }
+                let s   = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("str_find() first arg must be a string".into())) };
+                let pat = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("str_find() second arg must be a string".into())) };
+                match s.find(pat.as_str()) {
+                    Some(idx) => Ok(Value::Int(idx as i64)),
+                    None      => Ok(Value::Int(-1)),
+                }
+            }
+            "str_contains" => {
+                if args.len() != 2 { return Err(self.err(format!("str_contains() takes 2 arguments, got {}", args.len()))); }
+                let s   = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("str_contains() first arg must be a string".into())) };
+                let pat = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("str_contains() second arg must be a string".into())) };
+                Ok(Value::Bool(s.contains(pat.as_str())))
+            }
+            "str_startswith" => {
+                if args.len() != 2 { return Err(self.err(format!("str_startswith() takes 2 arguments, got {}", args.len()))); }
+                let s   = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("str_startswith() first arg must be a string".into())) };
+                let pat = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("str_startswith() second arg must be a string".into())) };
+                Ok(Value::Bool(s.starts_with(pat.as_str())))
+            }
+            "str_endswith" => {
+                if args.len() != 2 { return Err(self.err(format!("str_endswith() takes 2 arguments, got {}", args.len()))); }
+                let s   = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("str_endswith() first arg must be a string".into())) };
+                let pat = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("str_endswith() second arg must be a string".into())) };
+                Ok(Value::Bool(s.ends_with(pat.as_str())))
+            }
+            "str_count" => {
+                if args.len() != 2 { return Err(self.err(format!("str_count() takes 2 arguments, got {}", args.len()))); }
+                let s   = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("str_count() first arg must be a string".into())) };
+                let pat = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("str_count() second arg must be a string".into())) };
+                Ok(Value::Int(s.matches(pat.as_str()).count() as i64))
+            }
+            "str_repeat" => {
+                if args.len() != 2 { return Err(self.err(format!("str_repeat() takes 2 arguments, got {}", args.len()))); }
+                let s = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("str_repeat() first arg must be a string".into())) };
+                let n = match &args[1] { Value::Int(i) => *i, _ => return Err(self.err("str_repeat() second arg must be an integer".into())) };
+                Ok(Value::String(s.repeat(n.max(0) as usize)))
+            }
+            "str_pad_left" => {
+                if args.len() != 3 { return Err(self.err(format!("str_pad_left() takes 3 arguments, got {}", args.len()))); }
+                let s     = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("str_pad_left() first arg must be a string".into())) };
+                let width = match &args[1] { Value::Int(i) => *i as usize, _ => return Err(self.err("str_pad_left() second arg must be an integer".into())) };
+                let pad   = match &args[2] { Value::String(s) => s.chars().next().unwrap_or(' '), _ => return Err(self.err("str_pad_left() third arg must be a string".into())) };
+                if s.len() >= width { return Ok(Value::String(s)); }
+                let padding: String = std::iter::repeat(pad).take(width - s.len()).collect();
+                Ok(Value::String(format!("{}{}", padding, s)))
+            }
+            "str_pad_right" => {
+                if args.len() != 3 { return Err(self.err(format!("str_pad_right() takes 3 arguments, got {}", args.len()))); }
+                let s     = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("str_pad_right() first arg must be a string".into())) };
+                let width = match &args[1] { Value::Int(i) => *i as usize, _ => return Err(self.err("str_pad_right() second arg must be an integer".into())) };
+                let pad   = match &args[2] { Value::String(s) => s.chars().next().unwrap_or(' '), _ => return Err(self.err("str_pad_right() third arg must be a string".into())) };
+                if s.len() >= width { return Ok(Value::String(s)); }
+                let padding: String = std::iter::repeat(pad).take(width - s.len()).collect();
+                Ok(Value::String(format!("{}{}", s, padding)))
+            }
+            "str_reverse" => {
+                if args.len() != 1 { return Err(self.err(format!("str_reverse() takes 1 argument, got {}", args.len()))); }
+                match &args[0] { Value::String(s) => Ok(Value::String(s.chars().rev().collect())), _ => Err(self.err("str_reverse() expects a string".into())) }
+            }
+            "str_is_numeric" => {
+                if args.len() != 1 { return Err(self.err(format!("str_is_numeric() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::String(s) => Ok(Value::Bool(!s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-'))),
+                    _ => Err(self.err("str_is_numeric() expects a string".into()))
+                }
+            }
+            "str_is_alpha" => {
+                if args.len() != 1 { return Err(self.err(format!("str_is_alpha() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::String(s) => Ok(Value::Bool(!s.is_empty() && s.chars().all(|c| c.is_alphabetic()))),
+                    _ => Err(self.err("str_is_alpha() expects a string".into()))
+                }
+            }
+            "str_trim_to" => {
+                if args.len() != 2 { return Err(self.err(format!("str_trim_to() takes 2 arguments, got {}", args.len()))); }
+                let s   = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("str_trim_to() first arg must be a string".into())) };
+                let max = match &args[1] { Value::Int(i) => *i as usize, _ => return Err(self.err("str_trim_to() second arg must be an integer".into())) };
+                Ok(Value::String(s.chars().take(max).collect()))
+            }
+            "str_chars" => {
+                if args.len() != 1 { return Err(self.err(format!("str_chars() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::String(s) => Ok(Value::Array(s.chars().map(|c| Value::String(c.to_string())).collect())),
+                    _ => Err(self.err("str_chars() expects a string".into()))
+                }
+            }
+            "str_words" => {
+                if args.len() != 1 { return Err(self.err(format!("str_words() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::String(s) => Ok(Value::Array(s.split_whitespace().map(|w| Value::String(w.to_string())).collect())),
+                    _ => Err(self.err("str_words() expects a string".into()))
+                }
+            }
+            "str_lines" => {
+                if args.len() != 1 { return Err(self.err(format!("str_lines() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::String(s) => Ok(Value::Array(s.lines().map(|l| Value::String(l.to_string())).collect())),
+                    _ => Err(self.err("str_lines() expects a string".into()))
+                }
+            }
+            "str_to_bytes" => {
+                if args.len() != 1 { return Err(self.err(format!("str_to_bytes() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::String(s) => Ok(Value::Array(s.bytes().map(|b| Value::Int(b as i64)).collect())),
+                    _ => Err(self.err("str_to_bytes() expects a string".into()))
+                }
+            }
+            "str_from_bytes" => {
+                if args.len() != 1 { return Err(self.err(format!("str_from_bytes() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::Array(arr) => {
+                        let bytes: Result<Vec<u8>, ()> = arr.iter().map(|v| match v {
+                            Value::Int(i) => Ok(*i as u8),
+                            _ => Err(()),
+                        }).collect();
+                        match bytes {
+                            Ok(b) => Ok(Value::String(String::from_utf8_lossy(&b).to_string())),
+                            Err(_) => Err(self.err("str_from_bytes() array must contain integers".into())),
+                        }
+                    }
+                    _ => Err(self.err("str_from_bytes() expects an array of integers".into()))
+                }
+            }
+
+            // ─────────────────────────────────────────────────────────────────
+            // core.datetime
+            // ─────────────────────────────────────────────────────────────────
+
+            "dt_now" => {
+                if !args.is_empty() { return Err(self.err("dt_now() takes no arguments".into())); }
+                use std::time::{SystemTime, UNIX_EPOCH};
+                let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+                let (y, mo, d, h, mi, s) = secs_to_ymd_hms(secs);
+                Ok(Value::String(format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", y, mo, d, h, mi, s)))
+            }
+            "dt_today" => {
+                if !args.is_empty() { return Err(self.err("dt_today() takes no arguments".into())); }
+                use std::time::{SystemTime, UNIX_EPOCH};
+                let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+                let (y, mo, d, _, _, _) = secs_to_ymd_hms(secs);
+                Ok(Value::String(format!("{:04}-{:02}-{:02}", y, mo, d)))
+            }
+            "dt_parse" => {
+                if args.len() != 1 { return Err(self.err(format!("dt_parse() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::String(s) => match parse_iso_datetime(s) {
+                        Some(ts) => Ok(Value::Int(ts as i64)),
+                        None => Err(self.err(format!("dt_parse(): cannot parse date '{}'", s))),
+                    },
+                    _ => Err(self.err("dt_parse() expects a string".into()))
+                }
+            }
+            "dt_format" => {
+                if args.len() != 2 { return Err(self.err(format!("dt_format() takes 2 arguments, got {}", args.len()))); }
+                let ts  = match &args[0] { Value::Int(i) => *i as u64, _ => return Err(self.err("dt_format() first arg must be an integer timestamp".into())) };
+                let fmt = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("dt_format() second arg must be a format string".into())) };
+                let (y, mo, d, h, mi, s) = secs_to_ymd_hms(ts);
+                let result = fmt
+                    .replace("%Y", &format!("{:04}", y))
+                    .replace("%m", &format!("{:02}", mo))
+                    .replace("%d", &format!("{:02}", d))
+                    .replace("%H", &format!("{:02}", h))
+                    .replace("%M", &format!("{:02}", mi))
+                    .replace("%S", &format!("{:02}", s));
+                Ok(Value::String(result))
+            }
+            "dt_diff_days" => {
+                if args.len() != 2 { return Err(self.err(format!("dt_diff_days() takes 2 arguments, got {}", args.len()))); }
+                let a = match &args[0] { Value::Int(i) => *i, _ => return Err(self.err("dt_diff_days() expects integer timestamps".into())) };
+                let b = match &args[1] { Value::Int(i) => *i, _ => return Err(self.err("dt_diff_days() expects integer timestamps".into())) };
+                Ok(Value::Int((b - a) / 86400))
+            }
+            "dt_diff_secs" => {
+                if args.len() != 2 { return Err(self.err(format!("dt_diff_secs() takes 2 arguments, got {}", args.len()))); }
+                let a = match &args[0] { Value::Int(i) => *i, _ => return Err(self.err("dt_diff_secs() expects integer timestamps".into())) };
+                let b = match &args[1] { Value::Int(i) => *i, _ => return Err(self.err("dt_diff_secs() expects integer timestamps".into())) };
+                Ok(Value::Int(b - a))
+            }
+            "dt_add_days" => {
+                if args.len() != 2 { return Err(self.err(format!("dt_add_days() takes 2 arguments, got {}", args.len()))); }
+                let ts   = match &args[0] { Value::Int(i) => *i, _ => return Err(self.err("dt_add_days() first arg must be a timestamp".into())) };
+                let days = match &args[1] { Value::Int(i) => *i, _ => return Err(self.err("dt_add_days() second arg must be an integer".into())) };
+                Ok(Value::Int(ts + days * 86400))
+            }
+            "dt_sub_days" => {
+                if args.len() != 2 { return Err(self.err(format!("dt_sub_days() takes 2 arguments, got {}", args.len()))); }
+                let ts   = match &args[0] { Value::Int(i) => *i, _ => return Err(self.err("dt_sub_days() first arg must be a timestamp".into())) };
+                let days = match &args[1] { Value::Int(i) => *i, _ => return Err(self.err("dt_sub_days() second arg must be an integer".into())) };
+                Ok(Value::Int(ts - days * 86400))
+            }
+            "dt_add_hours" => {
+                if args.len() != 2 { return Err(self.err(format!("dt_add_hours() takes 2 arguments, got {}", args.len()))); }
+                let ts    = match &args[0] { Value::Int(i) => *i, _ => return Err(self.err("dt_add_hours() first arg must be a timestamp".into())) };
+                let hours = match &args[1] { Value::Int(i) => *i, _ => return Err(self.err("dt_add_hours() second arg must be an integer".into())) };
+                Ok(Value::Int(ts + hours * 3600))
+            }
+            "dt_sub_hours" => {
+                if args.len() != 2 { return Err(self.err(format!("dt_sub_hours() takes 2 arguments, got {}", args.len()))); }
+                let ts    = match &args[0] { Value::Int(i) => *i, _ => return Err(self.err("dt_sub_hours() first arg must be a timestamp".into())) };
+                let hours = match &args[1] { Value::Int(i) => *i, _ => return Err(self.err("dt_sub_hours() second arg must be an integer".into())) };
+                Ok(Value::Int(ts - hours * 3600))
+            }
+            "dt_timestamp" => {
+                if args.len() != 1 { return Err(self.err(format!("dt_timestamp() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::String(s) => match parse_iso_datetime(s) {
+                        Some(ts) => Ok(Value::Int(ts as i64)),
+                        None => Err(self.err(format!("dt_timestamp(): cannot parse '{}'", s))),
+                    },
+                    _ => Err(self.err("dt_timestamp() expects a string".into()))
+                }
+            }
+            "dt_from_timestamp" => {
+                if args.len() != 1 { return Err(self.err(format!("dt_from_timestamp() takes 1 argument, got {}", args.len()))); }
+                let ts = match &args[0] { Value::Int(i) => *i as u64, _ => return Err(self.err("dt_from_timestamp() expects an integer".into())) };
+                let (y, mo, d, h, mi, s) = secs_to_ymd_hms(ts);
+                Ok(Value::String(format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", y, mo, d, h, mi, s)))
+            }
+            "dt_year" => {
+                if args.len() != 1 { return Err(self.err(format!("dt_year() takes 1 argument, got {}", args.len()))); }
+                let ts = match &args[0] { Value::Int(i) => *i as u64, _ => return Err(self.err("dt_year() expects an integer timestamp".into())) };
+                let (y, _, _, _, _, _) = secs_to_ymd_hms(ts);
+                Ok(Value::Int(y as i64))
+            }
+            "dt_month" => {
+                if args.len() != 1 { return Err(self.err(format!("dt_month() takes 1 argument, got {}", args.len()))); }
+                let ts = match &args[0] { Value::Int(i) => *i as u64, _ => return Err(self.err("dt_month() expects an integer timestamp".into())) };
+                let (_, mo, _, _, _, _) = secs_to_ymd_hms(ts);
+                Ok(Value::Int(mo as i64))
+            }
+            "dt_day" => {
+                if args.len() != 1 { return Err(self.err(format!("dt_day() takes 1 argument, got {}", args.len()))); }
+                let ts = match &args[0] { Value::Int(i) => *i as u64, _ => return Err(self.err("dt_day() expects an integer timestamp".into())) };
+                let (_, _, d, _, _, _) = secs_to_ymd_hms(ts);
+                Ok(Value::Int(d as i64))
+            }
+            "dt_hour" => {
+                if args.len() != 1 { return Err(self.err(format!("dt_hour() takes 1 argument, got {}", args.len()))); }
+                let ts = match &args[0] { Value::Int(i) => *i as u64, _ => return Err(self.err("dt_hour() expects an integer timestamp".into())) };
+                let (_, _, _, h, _, _) = secs_to_ymd_hms(ts);
+                Ok(Value::Int(h as i64))
+            }
+            "dt_minute" => {
+                if args.len() != 1 { return Err(self.err(format!("dt_minute() takes 1 argument, got {}", args.len()))); }
+                let ts = match &args[0] { Value::Int(i) => *i as u64, _ => return Err(self.err("dt_minute() expects an integer timestamp".into())) };
+                let (_, _, _, _, mi, _) = secs_to_ymd_hms(ts);
+                Ok(Value::Int(mi as i64))
+            }
+            "dt_second" => {
+                if args.len() != 1 { return Err(self.err(format!("dt_second() takes 1 argument, got {}", args.len()))); }
+                let ts = match &args[0] { Value::Int(i) => *i as u64, _ => return Err(self.err("dt_second() expects an integer timestamp".into())) };
+                let (_, _, _, _, _, s) = secs_to_ymd_hms(ts);
+                Ok(Value::Int(s as i64))
+            }
+            "dt_weekday" => {
+                // Returns 0=Mon..6=Sun
+                if args.len() != 1 { return Err(self.err(format!("dt_weekday() takes 1 argument, got {}", args.len()))); }
+                let ts = match &args[0] { Value::Int(i) => *i as u64, _ => return Err(self.err("dt_weekday() expects an integer timestamp".into())) };
+                let days = ts / 86400;
+                Ok(Value::Int(((days + 3) % 7) as i64))
+            }
+            "dt_is_leap_year" => {
+                if args.len() != 1 { return Err(self.err(format!("dt_is_leap_year() takes 1 argument, got {}", args.len()))); }
+                let y = match &args[0] { Value::Int(i) => *i, _ => return Err(self.err("dt_is_leap_year() expects an integer year".into())) };
+                Ok(Value::Bool((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)))
+            }
+            "dt_days_in_month" => {
+                if args.len() != 2 { return Err(self.err(format!("dt_days_in_month() takes 2 arguments, got {}", args.len()))); }
+                let y  = match &args[0] { Value::Int(i) => *i, _ => return Err(self.err("dt_days_in_month() first arg must be year".into())) };
+                let mo = match &args[1] { Value::Int(i) => *i, _ => return Err(self.err("dt_days_in_month() second arg must be month".into())) };
+                let days = match mo {
+                    1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+                    4 | 6 | 9 | 11 => 30,
+                    2 => if (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0) { 29 } else { 28 },
+                    _ => return Err(self.err(format!("dt_days_in_month(): invalid month {}", mo))),
+                };
+                Ok(Value::Int(days))
+            }
+
+            // ─────────────────────────────────────────────────────────────────
+            // core.collections
+            // ─────────────────────────────────────────────────────────────────
+
+            "counter" => {
+                if args.len() != 1 { return Err(self.err(format!("counter() takes 1 argument, got {}", args.len()))); }
+                let arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("counter() expects an array".into())) };
+                let mut order: Vec<String> = Vec::new();
+                let mut counts: std::collections::HashMap<String, (Value, i64)> = std::collections::HashMap::new();
+                for v in &arr {
+                    let key = format!("{}", v);
+                    if !counts.contains_key(&key) { order.push(key.clone()); }
+                    counts.entry(key).or_insert((v.clone(), 0)).1 += 1;
+                }
+                let mut pairs: Vec<(Value, i64)> = order.iter().map(|k| counts[k].clone()).collect();
+                pairs.sort_by(|a, b| b.1.cmp(&a.1));
+                Ok(Value::Array(pairs.into_iter().map(|(v, c)| Value::Array(vec![v, Value::Int(c)])).collect()))
+            }
+            "group_by" => {
+                if args.len() != 2 { return Err(self.err(format!("group_by() takes 2 arguments, got {}", args.len()))); }
+                let arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("group_by() first arg must be an array".into())) };
+                let f   = args[1].clone();
+                let mut order: Vec<String> = Vec::new();
+                let mut groups: std::collections::HashMap<String, (Value, Vec<Value>)> = std::collections::HashMap::new();
+                for item in arr {
+                    let key_val = self.call_function(f.clone(), vec![item.clone()])?;
+                    let key_str = format!("{}", key_val);
+                    if !groups.contains_key(&key_str) {
+                        order.push(key_str.clone());
+                        groups.insert(key_str.clone(), (key_val, Vec::new()));
+                    }
+                    groups.get_mut(&key_str).unwrap().1.push(item);
+                }
+                let result: Vec<Value> = order.into_iter().map(|k| {
+                    let (kv, items) = groups.remove(&k).unwrap();
+                    Value::Array(vec![kv, Value::Array(items)])
+                }).collect();
+                Ok(Value::Array(result))
+            }
+            "zip_arrays" => {
+                if args.len() != 2 { return Err(self.err(format!("zip_arrays() takes 2 arguments, got {}", args.len()))); }
+                let a = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("zip_arrays() expects arrays".into())) };
+                let b = match &args[1] { Value::Array(b) => b.clone(), _ => return Err(self.err("zip_arrays() expects arrays".into())) };
+                let result: Vec<Value> = a.into_iter().zip(b.into_iter())
+                    .map(|(x, y)| Value::Array(vec![x, y]))
+                    .collect();
+                Ok(Value::Array(result))
+            }
+            "unzip" => {
+                if args.len() != 1 { return Err(self.err(format!("unzip() takes 1 argument, got {}", args.len()))); }
+                let arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("unzip() expects an array of pairs".into())) };
+                let mut lefts = Vec::new();
+                let mut rights = Vec::new();
+                for pair in arr {
+                    match pair {
+                        Value::Array(p) if p.len() == 2 => { lefts.push(p[0].clone()); rights.push(p[1].clone()); }
+                        _ => return Err(self.err("unzip() each element must be a 2-element array".into())),
+                    }
+                }
+                Ok(Value::Array(vec![Value::Array(lefts), Value::Array(rights)]))
+            }
+            "flatten_deep" => {
+                if args.len() != 1 { return Err(self.err(format!("flatten_deep() takes 1 argument, got {}", args.len()))); }
+                let arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("flatten_deep() expects an array".into())) };
+                fn flatten_rec(v: Value) -> Vec<Value> {
+                    match v { Value::Array(a) => a.into_iter().flat_map(flatten_rec).collect(), other => vec![other] }
+                }
+                Ok(Value::Array(arr.into_iter().flat_map(flatten_rec).collect()))
+            }
+            "unique" => {
+                if args.len() != 1 { return Err(self.err(format!("unique() takes 1 argument, got {}", args.len()))); }
+                let arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("unique() expects an array".into())) };
+                let mut seen = std::collections::HashSet::new();
+                Ok(Value::Array(arr.into_iter().filter(|v| seen.insert(format!("{}", v))).collect()))
+            }
+            "chunk" => {
+                if args.len() != 2 { return Err(self.err(format!("chunk() takes 2 arguments, got {}", args.len()))); }
+                let arr  = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("chunk() first arg must be an array".into())) };
+                let size = match &args[1] { Value::Int(i) if *i > 0 => *i as usize, _ => return Err(self.err("chunk() second arg must be a positive integer".into())) };
+                Ok(Value::Array(arr.chunks(size).map(|c| Value::Array(c.to_vec())).collect()))
+            }
+            "windows" => {
+                if args.len() != 2 { return Err(self.err(format!("windows() takes 2 arguments, got {}", args.len()))); }
+                let arr  = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("windows() first arg must be an array".into())) };
+                let size = match &args[1] { Value::Int(i) if *i > 0 => *i as usize, _ => return Err(self.err("windows() second arg must be a positive integer".into())) };
+                Ok(Value::Array(arr.windows(size).map(|w| Value::Array(w.to_vec())).collect()))
+            }
+            "take" => {
+                if args.len() != 2 { return Err(self.err(format!("take() takes 2 arguments, got {}", args.len()))); }
+                let arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("take() first arg must be an array".into())) };
+                let n   = match &args[1] { Value::Int(i) => *i as usize, _ => return Err(self.err("take() second arg must be an integer".into())) };
+                Ok(Value::Array(arr.into_iter().take(n).collect()))
+            }
+            "drop_n" => {
+                if args.len() != 2 { return Err(self.err(format!("drop_n() takes 2 arguments, got {}", args.len()))); }
+                let arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("drop_n() first arg must be an array".into())) };
+                let n   = match &args[1] { Value::Int(i) => *i as usize, _ => return Err(self.err("drop_n() second arg must be an integer".into())) };
+                Ok(Value::Array(arr.into_iter().skip(n).collect()))
+            }
+            "take_while" => {
+                if args.len() != 2 { return Err(self.err(format!("take_while() takes 2 arguments, got {}", args.len()))); }
+                let arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("take_while() first arg must be an array".into())) };
+                let f   = args[1].clone();
+                let mut result = Vec::new();
+                for item in arr {
+                    match self.call_function(f.clone(), vec![item.clone()])? {
+                        Value::Bool(true) => result.push(item),
+                        _ => break,
+                    }
+                }
+                Ok(Value::Array(result))
+            }
+            "drop_while" => {
+                if args.len() != 2 { return Err(self.err(format!("drop_while() takes 2 arguments, got {}", args.len()))); }
+                let arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("drop_while() first arg must be an array".into())) };
+                let f   = args[1].clone();
+                let mut dropping = true;
+                let mut result = Vec::new();
+                for item in arr {
+                    if dropping {
+                        match self.call_function(f.clone(), vec![item.clone()])? {
+                            Value::Bool(true) => {}
+                            _ => { dropping = false; result.push(item); }
+                        }
+                    } else {
+                        result.push(item);
+                    }
+                }
+                Ok(Value::Array(result))
+            }
+            "partition" => {
+                if args.len() != 2 { return Err(self.err(format!("partition() takes 2 arguments, got {}", args.len()))); }
+                let arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("partition() first arg must be an array".into())) };
+                let f   = args[1].clone();
+                let mut trues = Vec::new(); let mut falses = Vec::new();
+                for item in arr {
+                    match self.call_function(f.clone(), vec![item.clone()])? {
+                        Value::Bool(true) => trues.push(item),
+                        _ => falses.push(item),
+                    }
+                }
+                Ok(Value::Array(vec![Value::Array(trues), Value::Array(falses)]))
+            }
+            "frequency" => {
+                if args.len() != 1 { return Err(self.err(format!("frequency() takes 1 argument, got {}", args.len()))); }
+                let arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("frequency() expects an array".into())) };
+                let mut order: Vec<String> = Vec::new();
+                let mut counts: std::collections::HashMap<String, (Value, i64)> = std::collections::HashMap::new();
+                for v in &arr {
+                    let key = format!("{}", v);
+                    if !counts.contains_key(&key) { order.push(key.clone()); }
+                    counts.entry(key).or_insert((v.clone(), 0)).1 += 1;
+                }
+                Ok(Value::Array(order.into_iter().map(|k| {
+                    let (v, c) = counts[&k].clone();
+                    Value::Array(vec![v, Value::Int(c)])
+                }).collect()))
+            }
+            "sorted_by_key" => {
+                if args.len() != 2 { return Err(self.err(format!("sorted_by_key() takes 2 arguments, got {}", args.len()))); }
+                let arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("sorted_by_key() first arg must be an array".into())) };
+                let f   = args[1].clone();
+                let mut keyed: Vec<(Value, String)> = Vec::new();
+                for item in arr {
+                    let key = self.call_function(f.clone(), vec![item.clone()])?;
+                    keyed.push((item, format!("{}", key)));
+                }
+                keyed.sort_by(|a, b| a.1.cmp(&b.1));
+                Ok(Value::Array(keyed.into_iter().map(|(v, _)| v).collect()))
+            }
+            "min_by" => {
+                if args.len() != 2 { return Err(self.err(format!("min_by() takes 2 arguments, got {}", args.len()))); }
+                let arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("min_by() first arg must be an array".into())) };
+                if arr.is_empty() { return Err(self.err("min_by() called on empty array".into())); }
+                let f = args[1].clone();
+                let mut best = arr[0].clone();
+                let mut best_key = format!("{}", self.call_function(f.clone(), vec![best.clone()])?);
+                for item in arr.into_iter().skip(1) {
+                    let k = format!("{}", self.call_function(f.clone(), vec![item.clone()])?);
+                    if k < best_key { best = item; best_key = k; }
+                }
+                Ok(best)
+            }
+            "max_by" => {
+                if args.len() != 2 { return Err(self.err(format!("max_by() takes 2 arguments, got {}", args.len()))); }
+                let arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("max_by() first arg must be an array".into())) };
+                if arr.is_empty() { return Err(self.err("max_by() called on empty array".into())); }
+                let f = args[1].clone();
+                let mut best = arr[0].clone();
+                let mut best_key = format!("{}", self.call_function(f.clone(), vec![best.clone()])?);
+                for item in arr.into_iter().skip(1) {
+                    let k = format!("{}", self.call_function(f.clone(), vec![item.clone()])?);
+                    if k > best_key { best = item; best_key = k; }
+                }
+                Ok(best)
+            }
+            "enumerate_array" => {
+                if args.len() != 1 { return Err(self.err(format!("enumerate_array() takes 1 argument, got {}", args.len()))); }
+                let arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("enumerate_array() expects an array".into())) };
+                Ok(Value::Array(arr.into_iter().enumerate()
+                    .map(|(i, v)| Value::Array(vec![Value::Int(i as i64), v]))
+                    .collect()))
+            }
+            "interleave" => {
+                if args.len() != 2 { return Err(self.err(format!("interleave() takes 2 arguments, got {}", args.len()))); }
+                let a = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("interleave() expects arrays".into())) };
+                let b = match &args[1] { Value::Array(b) => b.clone(), _ => return Err(self.err("interleave() expects arrays".into())) };
+                let mut result = Vec::new();
+                let len = a.len().max(b.len());
+                for i in 0..len {
+                    if i < a.len() { result.push(a[i].clone()); }
+                    if i < b.len() { result.push(b[i].clone()); }
+                }
+                Ok(Value::Array(result))
+            }
+            "dict_new" => {
+                if !args.is_empty() { return Err(self.err("dict_new() takes no arguments".into())); }
+                Ok(Value::Array(vec![]))
+            }
+            "dict_get" => {
+                if args.len() != 2 { return Err(self.err(format!("dict_get() takes 2 arguments, got {}", args.len()))); }
+                let dict = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("dict_get() first arg must be a dict".into())) };
+                let key  = format!("{}", &args[1]);
+                for pair in &dict {
+                    if let Value::Array(p) = pair {
+                        if p.len() == 2 && format!("{}", p[0]) == key { return Ok(p[1].clone()); }
+                    }
+                }
+                Ok(Value::Enum { enum_name: "Option".into(), variant: "None".into(), fields: vec![] })
+            }
+            "dict_set" => {
+                if args.len() != 3 { return Err(self.err(format!("dict_set() takes 3 arguments, got {}", args.len()))); }
+                let mut dict = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("dict_set() first arg must be a dict".into())) };
+                let key      = format!("{}", &args[1]);
+                let val      = args[2].clone();
+                let key_val  = args[1].clone();
+                let mut found = false;
+                for pair in &mut dict {
+                    if let Value::Array(p) = pair {
+                        if p.len() == 2 && format!("{}", p[0]) == key { p[1] = val.clone(); found = true; break; }
+                    }
+                }
+                if !found { dict.push(Value::Array(vec![key_val, val])); }
+                Ok(Value::Array(dict))
+            }
+            "dict_keys" => {
+                if args.len() != 1 { return Err(self.err(format!("dict_keys() takes 1 argument, got {}", args.len()))); }
+                let dict = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("dict_keys() expects a dict".into())) };
+                Ok(Value::Array(dict.iter().filter_map(|p| if let Value::Array(pair) = p { if pair.len() == 2 { Some(pair[0].clone()) } else { None } } else { None }).collect()))
+            }
+            "dict_values" => {
+                if args.len() != 1 { return Err(self.err(format!("dict_values() takes 1 argument, got {}", args.len()))); }
+                let dict = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("dict_values() expects a dict".into())) };
+                Ok(Value::Array(dict.iter().filter_map(|p| if let Value::Array(pair) = p { if pair.len() == 2 { Some(pair[1].clone()) } else { None } } else { None }).collect()))
+            }
+            "dict_has" => {
+                if args.len() != 2 { return Err(self.err(format!("dict_has() takes 2 arguments, got {}", args.len()))); }
+                let dict = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("dict_has() first arg must be a dict".into())) };
+                let key  = format!("{}", &args[1]);
+                Ok(Value::Bool(dict.iter().any(|p| if let Value::Array(pair) = p { pair.len() == 2 && format!("{}", pair[0]) == key } else { false })))
             }
 
             _ => Err(self.err(format!("unknown builtin '{}'", name))),

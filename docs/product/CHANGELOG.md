@@ -7,6 +7,73 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [Unreleased] — v1.4.0 Standard Library Packages
+
+### Added
+
+**`core.math` module** — equivalent to Python's `math` module
+- `floor(x)`, `ceil(x)`, `sqrt(x)`, `cbrt(x)` — rounding and roots
+- `abs_f(x)`, `sign(x)` — absolute value and sign
+- `pow_f(base, exp)`, `hypot(x, y)` — power and hypotenuse
+- `sin(x)`, `cos(x)`, `tan(x)`, `asin(x)`, `acos(x)`, `atan(x)`, `atan2(y, x)` — trigonometry
+- `log(x)` (natural), `log2(x)`, `log10(x)`, `exp(x)` — logarithms and exponential
+- `gcd(a, b)`, `lcm(a, b)`, `factorial_i(n)` — integer math
+- `degrees(r)`, `radians(d)` — angle conversion
+- `clamp(x, lo, hi)`, `round_to(x, places)` — numeric utilities
+- `isnan(x)`, `isinf(x)` — special value tests
+- `pi()`, `e_const()`, `tau()`, `inf_const()` — mathematical constants
+
+**`core.string` module** — equivalent to Python's `str` methods
+- `str_split(s, sep)`, `str_join(arr, sep)` — tokenize / reassemble
+- `str_strip(s)`, `str_lstrip(s)`, `str_rstrip(s)` — whitespace removal
+- `str_upper(s)`, `str_lower(s)`, `str_capitalize(s)` — case transforms
+- `str_replace(s, from, to)` — substring replacement
+- `str_find(s, pat)` — index of first match (-1 if absent)
+- `str_contains(s, pat)`, `str_startswith(s, pat)`, `str_endswith(s, pat)` — predicates
+- `str_count(s, pat)` — count non-overlapping occurrences
+- `str_repeat(s, n)` — repeat string n times
+- `str_pad_left(s, w, c)`, `str_pad_right(s, w, c)` — padding
+- `str_reverse(s)` — reverse character order
+- `str_is_numeric(s)`, `str_is_alpha(s)` — character class tests
+- `str_trim_to(s, n)` — truncate to n characters
+- `str_chars(s)` → `[string]`, `str_words(s)` → `[string]`, `str_lines(s)` → `[string]`
+- `str_to_bytes(s)` → `[int]`, `str_from_bytes(arr)` → `string` — UTF-8 byte round-trip
+
+**`core.datetime` module** — equivalent to Python's `datetime` module
+- `dt_now()`, `dt_today()` — current UTC datetime/date as ISO 8601 string
+- `dt_parse(s)`, `dt_timestamp(s)` — parse ISO 8601 string to Unix timestamp (int)
+- `dt_from_timestamp(ts)` — Unix timestamp to ISO 8601 string
+- `dt_format(ts, fmt)` — format timestamp with `%Y %m %d %H %M %S` tokens
+- `dt_diff_days(a, b)`, `dt_diff_secs(a, b)` — difference between timestamps
+- `dt_add_days(ts, n)`, `dt_sub_days(ts, n)`, `dt_add_hours(ts, n)`, `dt_sub_hours(ts, n)` — arithmetic
+- `dt_year(ts)`, `dt_month(ts)`, `dt_day(ts)`, `dt_hour(ts)`, `dt_minute(ts)`, `dt_second(ts)` — field accessors
+- `dt_weekday(ts)` — 0=Mon, 6=Sun
+- `dt_is_leap_year(year)`, `dt_days_in_month(year, month)` — calendar utilities
+
+**`core.collections` module** — equivalent to Python's `collections` + `itertools`
+- `counter(arr)` — `[[value, count], ...]` sorted by frequency (descending)
+- `frequency(arr)` — same but preserves insertion order
+- `group_by(arr, fn)` — group elements by key function; returns `[[key, [items]], ...]`
+- `zip_arrays(a, b)` — `[[a0,b0], [a1,b1], ...]`
+- `unzip(arr)` — `[[a0,a1,...], [b0,b1,...]]`
+- `flatten_deep(arr)` — recursively flatten all nesting levels
+- `unique(arr)` — deduplicate, preserving first-seen order
+- `chunk(arr, n)` — split into fixed-size chunks
+- `windows(arr, n)` — overlapping sliding windows
+- `take(arr, n)`, `drop_n(arr, n)` — prefix/suffix operations
+- `take_while(arr, fn)`, `drop_while(arr, fn)` — predicate-based prefix/suffix
+- `partition(arr, fn)` — `[[trues], [falses]]`
+- `sorted_by_key(arr, fn)` — stable sort by key function
+- `min_by(arr, fn)`, `max_by(arr, fn)` — find extremum by key function
+- `enumerate_array(arr)` — `[[0,v0], [1,v1], ...]`
+- `interleave(a, b)` — `[a0, b0, a1, b1, ...]`
+- `dict_new()`, `dict_get(d, k)`, `dict_set(d, k, v)`, `dict_keys(d)`, `dict_values(d)`, `dict_has(d, k)` — key-value dict backed by `[[key,val],...]` arrays
+
+### Changed
+- `test_did_you_mean_suggestion` sema test updated to use `>=1` assertion (adding `counter` builtin caused 2 matches instead of 1 for the "conter" typo test).
+
+---
+
 ## [Unreleased] — v1.3.0 Neural Network and Optimizer Modules
 
 ### Added
