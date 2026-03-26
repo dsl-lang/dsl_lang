@@ -186,6 +186,17 @@ fn collect_free_vars(expr: &Expr, bound: &mut Vec<String>, free: &mut Vec<String
                 }
             }
         }
+        Expr::StringInterpolation { parts, .. } => {
+            use crate::ast::InterpolationPart;
+            for part in parts {
+                if let InterpolationPart::Expr(e) = part {
+                    collect_free_vars(e, bound, free);
+                }
+            }
+        }
+        Expr::Try { expr, .. } => {
+            collect_free_vars(expr, bound, free);
+        }
     }
 }
 
@@ -615,7 +626,7 @@ impl<'ctx> Compiler<'ctx> {
         // CUDA launch shim: dsl_cuda_launch_f64(ptx_path, kernel_name,
         //                                        host_in*, host_out*, n) -> i32
         // Defined in runtime/cuda_launch.c; dlopen's libcuda at runtime.
-        let f64_ptr = self.context.f64_type().ptr_type(AddressSpace::default());
+        let f64_ptr = self.context.ptr_type(AddressSpace::default());
         let cuda_launch_type = i32_type.fn_type(
             &[i8_ptr.into(), i8_ptr.into(), f64_ptr.into(), f64_ptr.into(), i32_type.into()],
             false,
@@ -1628,8 +1639,8 @@ impl<'ctx> Compiler<'ctx> {
                 for part in parts {
                     let part_ptr: inkwell::values::PointerValue<'ctx> = match part {
                         InterpolationPart::Literal(s) => {
-                            let s_val = self.build_string_constant(s)?;
-                            s_val.val.into_pointer_value()
+                            self.builder.build_global_string_ptr(s, "interp_lit")
+                                .unwrap().as_pointer_value()
                         }
                         InterpolationPart::Expr(e) => {
                             let val = self.compile_expr(e)?;
@@ -1643,20 +1654,23 @@ impl<'ctx> Compiler<'ctx> {
                                             .unwrap().try_as_basic_value().left().unwrap().into_pointer_value()
                                     } else {
                                         // fallback: emit "<int>"
-                                        self.build_string_constant("<int>")?.val.into_pointer_value()
+                                        self.builder.build_global_string_ptr("<int>", "interp_int")
+                                            .unwrap().as_pointer_value()
                                     }
                                 }
                                 ValType::Float => {
                                     if let Some(f) = to_str_fn {
                                         let fv = val.val.into_float_value();
-                                        let bits = self.builder.build_bitcast(fv, self.i64_type(), "fbits").unwrap().into_int_value();
+                                        let bits = self.builder.build_bit_cast(fv, self.i64_type(), "fbits").unwrap().into_int_value();
                                         self.builder.build_call(f, &[bits.into()], "to_str")
                                             .unwrap().try_as_basic_value().left().unwrap().into_pointer_value()
                                     } else {
-                                        self.build_string_constant("<float>")?.val.into_pointer_value()
+                                        self.builder.build_global_string_ptr("<float>", "interp_float")
+                                            .unwrap().as_pointer_value()
                                     }
                                 }
-                                _ => self.build_string_constant("<value>")?.val.into_pointer_value(),
+                                _ => self.builder.build_global_string_ptr("<value>", "interp_val")
+                                    .unwrap().as_pointer_value(),
                             }
                         }
                     };
@@ -1673,7 +1687,8 @@ impl<'ctx> Compiler<'ctx> {
                 // Empty interpolation → empty string
                 let ptr = match result_ptr {
                     Some(p) => p,
-                    None => self.build_string_constant("")?.val.into_pointer_value(),
+                    None => self.builder.build_global_string_ptr("", "interp_empty")
+                        .unwrap().as_pointer_value(),
                 };
                 Ok(TypedValue { val: ptr.into(), ty: ValType::Str })
             }
@@ -2851,7 +2866,7 @@ impl<'ctx> Compiler<'ctx> {
         let f64_type  = self.context.f64_type();
         let i32_type  = self.i32_type();
         let i8_ptr    = self.i8_ptr_type();
-        let f64_ptr_t = f64_type.ptr_type(AddressSpace::default());
+        let f64_ptr_t = self.context.ptr_type(AddressSpace::default());
 
         // Allocate one-element in/out buffers on the stack
         let in_buf  = self.builder.build_alloca(f64_type, "cuda_in").unwrap();
@@ -2920,7 +2935,7 @@ impl<'ctx> Compiler<'ctx> {
         let tmp_ret = self.builder.build_alloca(f64_type, "ret_tmp").unwrap();
         self.builder.build_store(tmp_ret, out_f64).unwrap();
         let ret_i64_ptr = self.builder.build_pointer_cast(
-            tmp_ret, self.i64_type().ptr_type(AddressSpace::default()), "ret_i64_ptr"
+            tmp_ret, self.context.ptr_type(AddressSpace::default()), "ret_i64_ptr"
         ).unwrap();
         let gpu_ret = self.builder
             .build_load(self.i64_type(), ret_i64_ptr, "gpu_ret")
