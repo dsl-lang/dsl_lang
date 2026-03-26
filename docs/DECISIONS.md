@@ -4,6 +4,28 @@ This file records architectural and language design decisions with rationale. Ne
 
 ---
 
+## 2026-03-27: v1.5.0 Standard Library Packages — design choices
+
+**Decision:** Add six new standard library packages (`core.random`, `core.io`, `core.stats` advanced, `core.regex`, `core.crypto`, `core.text`) targeting the most common day-to-day DS/ML pain points that competing languages handle poorly.
+
+**Key decisions:**
+
+1. **`core.random` — Xorshift64 PRNG, no external deps.** The PRNG state is stored in a `thread_local! RefCell<u64>`. A single `random_seed(n)` call seeds the entire stdlib. This directly addresses the ML reproducibility problem: Python requires four separate seed calls across `random`, `numpy`, `torch`, and `torch.cuda`. Box-Muller transform is used for normal sampling (no external crate needed). All tensor sampling functions (`random_normal_tensor`, `random_uniform_tensor`) return native DSL-Lang `Tensor` values, immediately usable with `linear`, `matmul`, etc.
+
+2. **`core.io` — Pure `std::fs` and `std::path`.** All I/O uses Rust's standard library, zero new crate dependencies. `dir_walk` is a recursive free function nested inside the `call_builtin` arm to avoid a named top-level function. `path_join` is variadic. File system errors are propagated as `EvalError`, consistent with all other builtins.
+
+3. **`core.stats` advanced — Extended the existing `core.stats` entry.** The old module had 6 builtins; the new entry in `core_module_exports` consolidates all 17 builtins under one key. Statistical tests use an approximate p-value via a normal CDF (valid for n ≥ 30); this is documented. `bootstrap_ci` uses the PRNG from `core.random`, so it respects `random_seed` for reproducibility.
+
+4. **`core.regex` — Uses the Rust `regex` crate (RE2-compatible).** The `regex` crate guarantees linear-time matching (no backtracking, no ReDoS). This is explicitly different from PCRE (used by Python's `re` module) — lookaheads are not supported. This is a deliberate security and performance choice; documented in the user guide and FAQ.
+
+5. **`core.crypto` — Pure Rust, no external crates.** SHA-256, SHA-512, MD5, Base64, and UUID v4 are all implemented directly using Rust integer operations. Dependency-free crypto is a deliberate choice: adding `ring`, `sha2`, or `md-5` crates would pull in C code and make cross-compilation harder. The implementations are correct (SHA-256 passes the FIPS test vector for the empty string) but not hardened against timing attacks — appropriate for checksums and IDs, not for password hashing (which would require Argon2, a future addition). UUID v4 uses the PRNG from `core.random`.
+
+6. **`core.text` — First NLP primitives in a compiled language stdlib.** TF-IDF returns a `Tensor` (not a Python array or pandas DataFrame), creating a seamless pipeline: `text_tfidf(docs)[1] |> linear(weights, bias)` is a complete text classifier. Porter stemmer is a simplified step-1 implementation covering the most common English suffixes. English stopwords are bundled as a hardcoded `HashSet` — no external file or download needed.
+
+7. **Test count: 354 (was 296, +58 new tests).**
+
+---
+
 ## 2026-03-26: v1.4.0 Standard Library Packages — design choices
 
 **Decision:** Add four general-purpose standard library packages (`core.math`, `core.string`, `core.datetime`, `core.collections`) inspired by Python's most-used modules.

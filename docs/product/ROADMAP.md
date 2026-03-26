@@ -244,6 +244,41 @@ DSL-Lang aims to be the **go-to language for data science and machine learning**
 
 ---
 
+### v1.4.0 — General-Purpose Standard Library Packages
+
+**Status:** Complete
+**Released:** 2026-03-26
+
+| Feature | Status |
+|---|---|
+| `core.math` — 34 builtins (trig, logs, roots, constants, integer math) | **Done** |
+| `core.string` — 26 builtins (split/join, case, search, bytes) | **Done** |
+| `core.datetime` — 21 builtins (parse, format, arithmetic, calendar) | **Done** |
+| `core.collections` — 26 builtins (counter, group_by, zip, dict, chunk, sorted_by_key) | **Done** |
+| No new crate dependencies (datetime uses Howard Hinnant civil algorithm) | **Done** |
+| 4 new demo files | **Done** |
+| 296 total tests | **Done** |
+
+---
+
+### v1.5.0 — DS/ML Essentials Standard Library
+
+**Status:** Complete
+**Released:** 2026-03-27
+
+| Feature | Status |
+|---|---|
+| `core.random` — seeded PRNG, scalar distributions, tensor sampling | **Done** |
+| `core.io` — file read/write/append/delete, path ops, dir walk, env vars | **Done** |
+| `core.stats` advanced — percentile, IQR, mode, skewness, kurtosis, correlation, t-tests, bootstrap CI | **Done** |
+| `core.regex` — RE2-compatible (linear time), match/search/replace/split/groups | **Done** |
+| `core.crypto` — SHA-256/512, MD5, base64, hex, UUID v4 (pure Rust) | **Done** |
+| `core.text` — tokenize, n-grams, bag-of-words, TF-IDF tensor, Porter stemmer, edit distance, cosine/Jaccard | **Done** |
+| 6 new demo files | **Done** |
+| 354 total tests (+58 new) | **Done** |
+
+---
+
 ## Competitive Positioning
 
 | | DSL-Lang | Python | Julia | Rust | R |

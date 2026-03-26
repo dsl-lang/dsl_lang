@@ -1010,6 +1010,272 @@ impl InferCtx {
             ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(dh))), Ty::Var(dh)],
                        Box::new(Ty::Bool)),
         });
+
+        // ─── core.random ────────────────────────────────────────────────────
+        // random_seed(int) -> unit
+        self.env.bind("random_seed".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Int], Box::new(Ty::Unit)),
+        });
+        // random_uniform(float,float) -> float
+        self.env.bind("random_uniform".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Float, Ty::Float], Box::new(Ty::Float)),
+        });
+        // random_int(int,int) -> int
+        self.env.bind("random_int".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Int, Ty::Int], Box::new(Ty::Int)),
+        });
+        // random_normal(float,float) -> float
+        self.env.bind("random_normal".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Float, Ty::Float], Box::new(Ty::Float)),
+        });
+        // random_exponential(float) -> float
+        self.env.bind("random_exponential".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Float], Box::new(Ty::Float)),
+        });
+        // random_bernoulli(float) -> int
+        self.env.bind("random_bernoulli".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Float], Box::new(Ty::Int)),
+        });
+        // random_choice([a], int) -> [a]
+        let rc = self.gen.fresh_id();
+        self.env.bind("random_choice".to_string(), TypeScheme {
+            quantified: vec![rc], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(rc))), Ty::Int],
+                       Box::new(Ty::Array(Box::new(Ty::Var(rc))))),
+        });
+        // random_shuffle([a]) -> [a]
+        let rsh = self.gen.fresh_id();
+        self.env.bind("random_shuffle".to_string(), TypeScheme {
+            quantified: vec![rsh], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(rsh)))],
+                       Box::new(Ty::Array(Box::new(Ty::Var(rsh))))),
+        });
+        // random_uniform_tensor([int], float, float) -> tensor
+        let rut = self.gen.fresh_id();
+        self.env.bind("random_uniform_tensor".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![rut],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Int)), Ty::Float, Ty::Float],
+                       Box::new(Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(rut)]))),
+        });
+        // random_normal_tensor([int], float, float) -> tensor
+        let rnt = self.gen.fresh_id();
+        self.env.bind("random_normal_tensor".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![rnt],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Int)), Ty::Float, Ty::Float],
+                       Box::new(Ty::Tensor(Box::new(Ty::Float), vec![ShapeDim::Var(rnt)]))),
+        });
+
+        // ─── core.io ────────────────────────────────────────────────────────
+        // string -> string
+        self.env.bind("file_read".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Str], Box::new(Ty::Str)),
+        });
+        // (string,string) -> unit
+        for name in &["file_write","file_append"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Str, Ty::Str], Box::new(Ty::Unit)),
+            });
+        }
+        // string -> bool
+        for name in &["file_exists","path_is_file","path_is_dir"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Str], Box::new(Ty::Bool)),
+            });
+        }
+        // string -> unit
+        for name in &["file_delete","dir_create"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Str], Box::new(Ty::Unit)),
+            });
+        }
+        // string -> int
+        self.env.bind("file_size".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Str], Box::new(Ty::Int)),
+        });
+        // string -> string
+        for name in &["path_dirname","path_basename","path_stem","path_ext","path_abs"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Str], Box::new(Ty::Str)),
+            });
+        }
+        // path_join variadic: model as (string,string) -> string
+        self.env.bind("path_join".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Str, Ty::Str], Box::new(Ty::Str)),
+        });
+        // string -> [string]
+        for name in &["dir_list","dir_walk"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Str], Box::new(Ty::Array(Box::new(Ty::Str)))),
+            });
+        }
+        // string -> string
+        self.env.bind("env_get".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Str], Box::new(Ty::Str)),
+        });
+        // (string,string) -> unit
+        self.env.bind("env_set".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Str, Ty::Str], Box::new(Ty::Unit)),
+        });
+        // () -> string
+        for name in &["env_home","env_cwd"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![], Box::new(Ty::Str)),
+            });
+        }
+
+        // ─── core.stats advanced ────────────────────────────────────────────
+        // [float] or tensor -> float
+        for name in &["median","iqr","skewness","kurtosis","mode_val"] {
+            let sv = self.gen.fresh_id();
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![sv], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Var(sv)], Box::new(Ty::Float)),
+            });
+        }
+        // ([float], float) -> float
+        self.env.bind("percentile".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Float)), Ty::Float], Box::new(Ty::Float)),
+        });
+        // ([float],[float]) -> float
+        for name in &["correlation","covariance"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Float)), Ty::Array(Box::new(Ty::Float))],
+                           Box::new(Ty::Float)),
+            });
+        }
+        // ttest: returns [float, float] = [t, p]
+        for name in &["ttest_1samp","ttest_ind"] {
+            let tv = self.gen.fresh_id();
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![tv], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Var(tv), Ty::Var(tv)],
+                           Box::new(Ty::Array(Box::new(Ty::Float)))),
+            });
+        }
+        // bootstrap_ci([float], int, float) -> [float, float]
+        self.env.bind("bootstrap_ci".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Float)), Ty::Int, Ty::Float],
+                       Box::new(Ty::Array(Box::new(Ty::Float)))),
+        });
+
+        // ─── core.regex ─────────────────────────────────────────────────────
+        // (string,string) -> bool
+        self.env.bind("regex_match".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Str, Ty::Str], Box::new(Ty::Bool)),
+        });
+        // (string,string) -> string
+        self.env.bind("regex_search".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Str, Ty::Str], Box::new(Ty::Str)),
+        });
+        // (string,string) -> [string]
+        for name in &["regex_find_all","regex_groups","regex_split"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Str, Ty::Str], Box::new(Ty::Array(Box::new(Ty::Str)))),
+            });
+        }
+        // (string,string,string) -> string
+        for name in &["regex_replace","regex_replace_all"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Str, Ty::Str, Ty::Str], Box::new(Ty::Str)),
+            });
+        }
+
+        // ─── core.crypto ────────────────────────────────────────────────────
+        // string -> string  (hash/encode functions)
+        for name in &["sha256","sha512","md5","base64_encode","base64_decode",
+                      "hex_encode","hex_decode"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Str], Box::new(Ty::Str)),
+            });
+        }
+        // () -> string
+        self.env.bind("uuid_v4".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![], Box::new(Ty::Str)),
+        });
+
+        // ─── core.text ──────────────────────────────────────────────────────
+        // string -> [string]
+        for name in &["text_tokenize","text_tokenize_sentences"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Str], Box::new(Ty::Array(Box::new(Ty::Str)))),
+            });
+        }
+        // string -> string
+        for name in &["text_normalize","text_stem"] {
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Str], Box::new(Ty::Str)),
+            });
+        }
+        // ([string]) -> [string]
+        self.env.bind("text_remove_stopwords".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Str))],
+                       Box::new(Ty::Array(Box::new(Ty::Str)))),
+        });
+        // ([string],int) -> [[string]]
+        self.env.bind("text_ngrams".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Str)), Ty::Int],
+                       Box::new(Ty::Array(Box::new(Ty::Array(Box::new(Ty::Str)))))),
+        });
+        // ([string]) -> [[vocab, matrix]]  (simplified as [a])
+        let tbow = self.gen.fresh_id();
+        self.env.bind("text_bag_of_words".to_string(), TypeScheme {
+            quantified: vec![tbow], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(tbow)))],
+                       Box::new(Ty::Array(Box::new(Ty::Var(tbow))))),
+        });
+        let tfidf_v = self.gen.fresh_id();
+        self.env.bind("text_tfidf".to_string(), TypeScheme {
+            quantified: vec![tfidf_v], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Var(tfidf_v)))],
+                       Box::new(Ty::Array(Box::new(Ty::Var(tfidf_v))))),
+        });
+        // (string,string) -> int
+        self.env.bind("text_edit_distance".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Str, Ty::Str], Box::new(Ty::Int)),
+        });
+        // ([float],[float]) -> float
+        self.env.bind("text_cosine_similarity".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Float)), Ty::Array(Box::new(Ty::Float))],
+                       Box::new(Ty::Float)),
+        });
+        // ([string],[string]) -> float
+        self.env.bind("text_jaccard".to_string(), TypeScheme {
+            quantified: vec![], shape_quantified: vec![],
+            ty: Ty::Fn(vec![Ty::Array(Box::new(Ty::Str)), Ty::Array(Box::new(Ty::Str))],
+                       Box::new(Ty::Float)),
+        });
     }
 
     fn error(&mut self, message: String, span: Option<Span>) {

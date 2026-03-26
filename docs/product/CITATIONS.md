@@ -171,6 +171,69 @@ This document tracks all external sources, algorithms, techniques, and standards
 
 ---
 
+### 21. Xorshift64 PRNG — Marsaglia (2003)
+
+- **Source:** George Marsaglia, "Xorshift RNGs", *Journal of Statistical Software*, 8(14), 2003. https://doi.org/10.18637/jss.v008.i14
+- **License:** Public domain
+- **Used for:** PRNG algorithm in `core.random` (`prng_next()` in `src/codegen/mod.rs`). 64-bit xorshift with constants (13, 7, 17) produces a period of 2^64−1.
+
+### 22. Box-Muller Transform — Box & Muller (1958)
+
+- **Source:** G.E.P. Box and Mervin E. Muller, "A Note on the Generation of Random Normal Deviates", *The Annals of Mathematical Statistics*, 29(2):610–611, 1958. https://doi.org/10.1214/aoms/1177706645
+- **License:** Public domain
+- **Used for:** `prng_normal()` in `src/codegen/mod.rs` — converts two uniform samples to a Gaussian sample. Used by `random_normal` and `random_normal_tensor` builtins.
+
+### 23. Porter Stemmer — Porter (1980)
+
+- **Source:** M.F. Porter, "An algorithm for suffix stripping", *Program*, 14(3):130–137, 1980. https://doi.org/10.1108/eb046814
+- **License:** Public domain
+- **Used for:** `porter_stem()` in `src/codegen/mod.rs`, used by the `text_stem` builtin. Step 1a and 1b rules only (simplified subset sufficient for the most common English suffixes).
+
+### 24. SHA-256 and SHA-512 — FIPS PUB 180-4
+
+- **Source:** National Institute of Standards and Technology, "Secure Hash Standard (SHS)", FIPS PUB 180-4, August 2015. https://doi.org/10.6028/NIST.FIPS.180-4
+- **License:** U.S. Government publication (public domain)
+- **Used for:** `sha256_hex()` and `sha512_hex()` in `src/codegen/mod.rs`, used by `sha256` and `sha512` builtins. Pure Rust implementation with no external crate dependencies.
+
+### 25. MD5 Message-Digest Algorithm — RFC 1321
+
+- **Source:** R. Rivest, "The MD5 Message-Digest Algorithm", RFC 1321, April 1992. https://www.rfc-editor.org/rfc/rfc1321
+- **License:** IETF (public domain for implementation)
+- **Used for:** `md5_hex()` in `src/codegen/mod.rs`, used by the `md5` builtin.
+
+### 26. Base64 Encoding — RFC 4648
+
+- **Source:** S. Josefsson, "The Base16, Base32, and Base64 Data Encodings", RFC 4648, October 2006. https://www.rfc-editor.org/rfc/rfc4648
+- **License:** IETF (public domain for implementation)
+- **Used for:** `base64_encode()` and `base64_decode()` in `src/codegen/mod.rs`, used by `base64_encode` and `base64_decode` builtins.
+
+### 27. UUID Version 4 — RFC 4122
+
+- **Source:** P. Leach et al., "A Universally Unique IDentifier (UUID) URN Namespace", RFC 4122, July 2005. https://www.rfc-editor.org/rfc/rfc4122
+- **License:** IETF (public domain for implementation)
+- **Used for:** UUID v4 generation in `uuid_v4` builtin (`src/codegen/mod.rs`). Version and variant bits set per RFC 4122 Section 4.4.
+
+### 28. TF-IDF — Spärck Jones (1972), sklearn smooth variant
+
+- **Source:** K. Spärck Jones, "A statistical interpretation of term specificity and its application in retrieval", *Journal of Documentation*, 28(1):11–21, 1972. https://doi.org/10.1108/eb026526
+- **Smooth IDF variant:** sklearn documentation — `idf = log((1+n)/(1+df)) + 1`. https://scikit-learn.org/stable/modules/generated/sklearn.feature_extraction.text.TfidfVectorizer.html
+- **License:** Original paper: academic; sklearn implementation: BSD 3-Clause
+- **Used for:** `text_tfidf()` in `src/codegen/mod.rs` uses sklearn's smooth IDF formula to avoid division-by-zero and match the de-facto standard expected by practitioners.
+
+### 29. Levenshtein Edit Distance — Levenshtein (1966)
+
+- **Source:** V.I. Levenshtein, "Binary codes capable of correcting deletions, insertions and reversals", *Soviet Physics Doklady*, 10(8):707–710, 1966.
+- **License:** Public domain (classical algorithm)
+- **Used for:** `text_edit_distance()` in `src/codegen/mod.rs` via dynamic programming (Wagner-Fischer algorithm). Also used by the "Did you mean?" error message system in the interpreter.
+
+### 30. Normal CDF Approximation — Abramowitz & Stegun (1964)
+
+- **Source:** M. Abramowitz and I.A. Stegun, *Handbook of Mathematical Functions*, Dover Publications, 1964. Formula 26.2.17.
+- **License:** Public domain
+- **Used for:** `normal_cdf()` in `src/codegen/mod.rs`, used by `ttest_1samp` and `ttest_ind` to compute approximate p-values. Maximum absolute error < 7.5 × 10^−8.
+
+---
+
 ## How to Add Citations
 
 When using any external source (algorithm, technique, syntax idea, code pattern, standard, or tool):

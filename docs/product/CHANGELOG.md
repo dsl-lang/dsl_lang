@@ -7,6 +7,70 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [Unreleased] — v1.5.0 DS/ML Essentials Standard Library
+
+### Added
+
+**`core.random` module** — seeded PRNG for reproducible ML experiments
+- `random_seed(n)` — sets the global PRNG seed; one call seeds all stdlib randomness
+- `random_uniform(low, high)` — uniform float in [low, high)
+- `random_int(low, high)` — uniform integer in [low, high)
+- `random_normal(mean, std)` — Gaussian sample (Box-Muller transform)
+- `random_exponential(rate)` — exponential sample
+- `random_bernoulli(p)` — 0 or 1 Bernoulli trial
+- `random_choice(array, n, replace?)` — sample n elements from an array
+- `random_shuffle(array)` — Fisher-Yates shuffle
+- `random_uniform_tensor(shape, low, high)` → `tensor` — fill tensor with uniform samples
+- `random_normal_tensor(shape, mean, std)` → `tensor` — fill tensor with normal samples
+
+**`core.io` module** — file system and environment access
+- `file_read(path)`, `file_write(path, content)`, `file_append(path, content)` — file I/O
+- `file_exists(path)`, `file_size(path)`, `file_delete(path)` — file management
+- `path_join(...)`, `path_dirname(p)`, `path_basename(p)`, `path_stem(p)`, `path_ext(p)` — path construction
+- `path_is_file(p)`, `path_is_dir(p)`, `path_abs(p)` — path inspection
+- `dir_create(p)`, `dir_list(p)`, `dir_walk(p)` — directory operations
+- `env_get(key)`, `env_set(key, val)`, `env_home()`, `env_cwd()` — environment variables
+
+**`core.stats` module** — extended with statistical inference (was 6 builtins, now 17)
+- `median(data)`, `percentile(data, p)`, `iqr(data)`, `mode_val(data)` — robust descriptive stats
+- `skewness(data)`, `kurtosis(data)` — distribution shape
+- `correlation(x, y)`, `covariance(x, y)` — bivariate statistics
+- `ttest_1samp(data, mu)` → `[t, p]` — one-sample t-test
+- `ttest_ind(a, b)` → `[t, p]` — independent two-sample Welch's t-test
+- `bootstrap_ci(data, n_iter, ci_level)` → `[lower, upper]` — non-parametric bootstrap CI
+
+**`core.regex` module** — RE2-compatible regular expressions (linear time, no ReDoS)
+- `regex_match(pattern, text)` → `bool`
+- `regex_search(pattern, text)` → `string` (first match)
+- `regex_find_all(pattern, text)` → `[string]`
+- `regex_groups(pattern, text)` → `[string]` (capture groups)
+- `regex_replace(pattern, text, replacement)` → `string` (first)
+- `regex_replace_all(pattern, text, replacement)` → `string` (all)
+- `regex_split(pattern, text)` → `[string]`
+
+**`core.crypto` module** — hashing, encoding, and UUID (pure Rust, no external C)
+- `sha256(s)`, `sha512(s)`, `md5(s)` → hex string
+- `base64_encode(s)`, `base64_decode(s)` — standard base64 with padding
+- `hex_encode(s)`, `hex_decode(s)` — hex encoding
+- `uuid_v4()` → RFC 4122 version 4 UUID string
+
+**`core.text` module** — NLP primitives (first in a compiled language stdlib)
+- `text_tokenize(s)` → `[string]`, `text_tokenize_sentences(s)` → `[string]`
+- `text_normalize(s)` — lowercase, strip punctuation, collapse whitespace
+- `text_remove_stopwords(tokens)` — bundled English stopword list, no download
+- `text_stem(word)` — Porter stemmer (step 1 rules)
+- `text_ngrams(tokens, n)` → `[[string]]`
+- `text_bag_of_words(docs)` → `[vocab, tensor]` — count matrix as native tensor
+- `text_tfidf(docs)` → `[vocab, tensor]` — TF-IDF matrix as native tensor (pipeline-ready)
+- `text_edit_distance(a, b)` → `int` — Levenshtein distance
+- `text_cosine_similarity(a, b)` → `float`
+- `text_jaccard(tokens_a, tokens_b)` → `float`
+
+### Test Count
+354 tests (was 296, +58 new)
+
+---
+
 ## [Unreleased] — v1.4.0 Standard Library Packages
 
 ### Added

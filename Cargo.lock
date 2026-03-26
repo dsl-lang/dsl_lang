@@ -266,6 +266,7 @@ dependencies = [
  "cc",
  "csv",
  "inkwell",
+ "regex",
  "serde_json",
  "tokio",
  "tower-lsp",

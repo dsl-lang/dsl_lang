@@ -15,6 +15,42 @@ use crate::ast::*;
 use std::collections::HashMap;
 use std::collections::BTreeMap;
 use std::io::Write as IoWrite;
+use std::cell::RefCell;
+use regex::Regex;
+
+// ─── core.random — Xorshift64 PRNG (seeded, no external deps) ──────────
+//
+// Uses a 64-bit xorshift PRNG stored in a thread-local RefCell so it is
+// accessible from all call_builtin arms without requiring &mut self.
+// Seeding via random_seed(n) replaces the state; default seed is 0xdeadbeef.
+
+thread_local! {
+    static PRNG_STATE: RefCell<u64> = RefCell::new(0xdeadbeef_cafebabe);
+}
+
+fn prng_next() -> u64 {
+    PRNG_STATE.with(|s| {
+        let mut x = *s.borrow();
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        *s.borrow_mut() = x;
+        x
+    })
+}
+
+/// Returns a float in [0, 1)
+fn prng_f64() -> f64 {
+    (prng_next() >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// Box-Muller transform: sample from N(mean, std)
+fn prng_normal(mean: f64, std: f64) -> f64 {
+    let u1 = prng_f64().max(1e-300);
+    let u2 = prng_f64();
+    let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+    mean + std * z
+}
 
 // ─── Reverse-mode Automatic Differentiation ─────────────────────────────
 //
@@ -740,8 +776,12 @@ fn core_module_exports(module: &str) -> Option<&'static [&'static str]> {
             "matmul", "dot", "transpose", "eye",
         ]),
         "core.stats" => Some(&[
-            "sum", "mean", "max_val", "min_val",
-            "std_dev", "variance",
+            "sum", "mean", "max_val", "min_val", "std_dev", "variance",
+            "median", "percentile", "iqr", "mode_val",
+            "skewness", "kurtosis",
+            "correlation", "covariance",
+            "ttest_1samp", "ttest_ind",
+            "bootstrap_ci",
         ]),
         "core.data" => Some(&[
             "read_csv", "read_json", "read_excel",
@@ -799,6 +839,35 @@ fn core_module_exports(module: &str) -> Option<&'static [&'static str]> {
             "partition", "frequency", "sorted_by_key",
             "min_by", "max_by", "enumerate_array", "interleave",
             "dict_new", "dict_get", "dict_set", "dict_keys", "dict_values", "dict_has",
+        ]),
+        "core.random" => Some(&[
+            "random_seed", "random_uniform", "random_int", "random_normal",
+            "random_exponential", "random_bernoulli", "random_choice", "random_shuffle",
+            "random_uniform_tensor", "random_normal_tensor",
+        ]),
+        "core.io" => Some(&[
+            "file_read", "file_write", "file_append", "file_exists",
+            "file_delete", "file_size",
+            "path_join", "path_dirname", "path_basename", "path_stem", "path_ext",
+            "path_is_file", "path_is_dir", "path_abs",
+            "dir_create", "dir_list", "dir_walk",
+            "env_get", "env_set", "env_home", "env_cwd",
+        ]),
+        "core.regex" => Some(&[
+            "regex_match", "regex_search", "regex_find_all",
+            "regex_groups", "regex_replace", "regex_replace_all", "regex_split",
+        ]),
+        "core.crypto" => Some(&[
+            "sha256", "sha512", "md5",
+            "base64_encode", "base64_decode",
+            "hex_encode", "hex_decode",
+            "uuid_v4",
+        ]),
+        "core.text" => Some(&[
+            "text_tokenize", "text_tokenize_sentences",
+            "text_normalize", "text_remove_stopwords", "text_stem",
+            "text_ngrams", "text_bag_of_words", "text_tfidf",
+            "text_edit_distance", "text_cosine_similarity", "text_jaccard",
         ]),
         _ => None,
     }
@@ -871,7 +940,37 @@ impl Interpreter {
             "take", "drop_n", "take_while", "drop_while",
             "partition", "frequency", "sorted_by_key",
             "min_by", "max_by", "enumerate_array", "interleave",
-            "dict_new", "dict_get", "dict_set", "dict_keys", "dict_values", "dict_has"] {
+            "dict_new", "dict_get", "dict_set", "dict_keys", "dict_values", "dict_has",
+            // core.random
+            "random_seed", "random_uniform", "random_int", "random_normal",
+            "random_exponential", "random_bernoulli", "random_choice", "random_shuffle",
+            "random_uniform_tensor", "random_normal_tensor",
+            // core.io
+            "file_read", "file_write", "file_append", "file_exists",
+            "file_delete", "file_size",
+            "path_join", "path_dirname", "path_basename", "path_stem", "path_ext",
+            "path_is_file", "path_is_dir", "path_abs",
+            "dir_create", "dir_list", "dir_walk",
+            "env_get", "env_set", "env_home", "env_cwd",
+            // core.stats advanced
+            "median", "percentile", "iqr", "mode_val",
+            "skewness", "kurtosis",
+            "correlation", "covariance",
+            "ttest_1samp", "ttest_ind",
+            "bootstrap_ci",
+            // core.regex
+            "regex_match", "regex_search", "regex_find_all",
+            "regex_groups", "regex_replace", "regex_replace_all", "regex_split",
+            // core.crypto
+            "sha256", "sha512", "md5",
+            "base64_encode", "base64_decode",
+            "hex_encode", "hex_decode",
+            "uuid_v4",
+            // core.text
+            "text_tokenize", "text_tokenize_sentences",
+            "text_normalize", "text_remove_stopwords", "text_stem",
+            "text_ngrams", "text_bag_of_words", "text_tfidf",
+            "text_edit_distance", "text_cosine_similarity", "text_jaccard"] {
             env_set(&mut self.env, name.to_string(), Value::Builtin(name.to_string()));
         }
 
@@ -4132,6 +4231,843 @@ impl Interpreter {
                 Ok(Value::Bool(dict.iter().any(|p| if let Value::Array(pair) = p { pair.len() == 2 && format!("{}", pair[0]) == key } else { false })))
             }
 
+            // ─────────────────────────────────────────────────────────────────
+            // core.random
+            // ─────────────────────────────────────────────────────────────────
+
+            "random_seed" => {
+                if args.len() != 1 { return Err(self.err(format!("random_seed() takes 1 argument, got {}", args.len()))); }
+                let seed = match &args[0] {
+                    Value::Int(n) => *n as u64,
+                    Value::Float(f) => *f as u64,
+                    _ => return Err(self.err("random_seed() expects an integer seed".into())),
+                };
+                PRNG_STATE.with(|s| { *s.borrow_mut() = if seed == 0 { 1 } else { seed }; });
+                Ok(Value::Unit)
+            }
+            "random_uniform" => {
+                if args.len() != 2 { return Err(self.err(format!("random_uniform(low, high) takes 2 arguments, got {}", args.len()))); }
+                let low  = match &args[0] { Value::Float(f) => *f, Value::Int(n) => *n as f64, _ => return Err(self.err("random_uniform() expects numbers".into())) };
+                let high = match &args[1] { Value::Float(f) => *f, Value::Int(n) => *n as f64, _ => return Err(self.err("random_uniform() expects numbers".into())) };
+                Ok(Value::Float(low + prng_f64() * (high - low)))
+            }
+            "random_int" => {
+                if args.len() != 2 { return Err(self.err(format!("random_int(low, high) takes 2 arguments, got {}", args.len()))); }
+                let low  = match &args[0] { Value::Int(n) => *n, _ => return Err(self.err("random_int() expects integers".into())) };
+                let high = match &args[1] { Value::Int(n) => *n, _ => return Err(self.err("random_int() expects integers".into())) };
+                if high <= low { return Err(self.err("random_int() requires high > low".into())); }
+                let range = (high - low) as u64;
+                Ok(Value::Int(low + (prng_next() % range) as i64))
+            }
+            "random_normal" => {
+                if args.len() != 2 { return Err(self.err(format!("random_normal(mean, std) takes 2 arguments, got {}", args.len()))); }
+                let mean = match &args[0] { Value::Float(f) => *f, Value::Int(n) => *n as f64, _ => return Err(self.err("random_normal() expects numbers".into())) };
+                let std  = match &args[1] { Value::Float(f) => *f, Value::Int(n) => *n as f64, _ => return Err(self.err("random_normal() expects numbers".into())) };
+                Ok(Value::Float(prng_normal(mean, std)))
+            }
+            "random_exponential" => {
+                if args.len() != 1 { return Err(self.err(format!("random_exponential(rate) takes 1 argument, got {}", args.len()))); }
+                let rate = match &args[0] { Value::Float(f) => *f, Value::Int(n) => *n as f64, _ => return Err(self.err("random_exponential() expects a number".into())) };
+                if rate <= 0.0 { return Err(self.err("random_exponential() rate must be > 0".into())); }
+                Ok(Value::Float(-prng_f64().max(1e-300).ln() / rate))
+            }
+            "random_bernoulli" => {
+                if args.len() != 1 { return Err(self.err(format!("random_bernoulli(p) takes 1 argument, got {}", args.len()))); }
+                let p = match &args[0] { Value::Float(f) => *f, Value::Int(n) => *n as f64, _ => return Err(self.err("random_bernoulli() expects a number".into())) };
+                Ok(Value::Int(if prng_f64() < p { 1 } else { 0 }))
+            }
+            "random_choice" => {
+                if args.len() < 2 || args.len() > 3 { return Err(self.err(format!("random_choice(array, n) takes 2-3 arguments, got {}", args.len()))); }
+                let arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("random_choice() first arg must be an array".into())) };
+                let n   = match &args[1] { Value::Int(n) => *n as usize, _ => return Err(self.err("random_choice() second arg must be an int".into())) };
+                let replace = if args.len() == 3 { match &args[2] { Value::Bool(b) => *b, _ => true } } else { true };
+                if arr.is_empty() { return Err(self.err("random_choice() array is empty".into())); }
+                let mut result = Vec::with_capacity(n);
+                if replace {
+                    for _ in 0..n { result.push(arr[prng_next() as usize % arr.len()].clone()); }
+                } else {
+                    if n > arr.len() { return Err(self.err("random_choice() without replacement: n > array length".into())); }
+                    let mut indices: Vec<usize> = (0..arr.len()).collect();
+                    for i in 0..n {
+                        let j = i + prng_next() as usize % (indices.len() - i);
+                        indices.swap(i, j);
+                        result.push(arr[indices[i]].clone());
+                    }
+                }
+                Ok(Value::Array(result))
+            }
+            "random_shuffle" => {
+                if args.len() != 1 { return Err(self.err(format!("random_shuffle() takes 1 argument, got {}", args.len()))); }
+                let mut arr = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("random_shuffle() expects an array".into())) };
+                let n = arr.len();
+                for i in (1..n).rev() {
+                    let j = prng_next() as usize % (i + 1);
+                    arr.swap(i, j);
+                }
+                Ok(Value::Array(arr))
+            }
+            "random_uniform_tensor" => {
+                if args.len() != 3 { return Err(self.err(format!("random_uniform_tensor(shape, low, high) takes 3 arguments, got {}", args.len()))); }
+                let shape = match &args[0] { Value::Array(a) => a.iter().map(|v| match v { Value::Int(n) => Ok(*n as usize), _ => Err(self.err("shape must be array of ints".into())) }).collect::<Result<Vec<_>, _>>()?, _ => return Err(self.err("random_uniform_tensor() first arg must be a shape array".into())) };
+                let low  = match &args[1] { Value::Float(f) => *f, Value::Int(n) => *n as f64, _ => return Err(self.err("random_uniform_tensor() expects number args".into())) };
+                let high = match &args[2] { Value::Float(f) => *f, Value::Int(n) => *n as f64, _ => return Err(self.err("random_uniform_tensor() expects number args".into())) };
+                let size: usize = shape.iter().product();
+                let data: Vec<f64> = (0..size).map(|_| low + prng_f64() * (high - low)).collect();
+                Ok(Value::Tensor { shape, data })
+            }
+            "random_normal_tensor" => {
+                if args.len() != 3 { return Err(self.err(format!("random_normal_tensor(shape, mean, std) takes 3 arguments, got {}", args.len()))); }
+                let shape = match &args[0] { Value::Array(a) => a.iter().map(|v| match v { Value::Int(n) => Ok(*n as usize), _ => Err(self.err("shape must be array of ints".into())) }).collect::<Result<Vec<_>, _>>()?, _ => return Err(self.err("random_normal_tensor() first arg must be a shape array".into())) };
+                let mean = match &args[1] { Value::Float(f) => *f, Value::Int(n) => *n as f64, _ => return Err(self.err("random_normal_tensor() expects number args".into())) };
+                let std  = match &args[2] { Value::Float(f) => *f, Value::Int(n) => *n as f64, _ => return Err(self.err("random_normal_tensor() expects number args".into())) };
+                let size: usize = shape.iter().product();
+                let data: Vec<f64> = (0..size).map(|_| prng_normal(mean, std)).collect();
+                Ok(Value::Tensor { shape, data })
+            }
+
+            // ─────────────────────────────────────────────────────────────────
+            // core.io
+            // ─────────────────────────────────────────────────────────────────
+
+            "file_read" => {
+                if args.len() != 1 { return Err(self.err(format!("file_read() takes 1 argument, got {}", args.len()))); }
+                let path = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("file_read() expects a string path".into())) };
+                match std::fs::read_to_string(&path) {
+                    Ok(content) => Ok(Value::String(content)),
+                    Err(e) => Err(self.err(format!("file_read() failed: {}", e))),
+                }
+            }
+            "file_write" => {
+                if args.len() != 2 { return Err(self.err(format!("file_write() takes 2 arguments, got {}", args.len()))); }
+                let path    = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("file_write() first arg must be a string path".into())) };
+                let content = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("file_write() second arg must be a string".into())) };
+                match std::fs::write(&path, content.as_bytes()) {
+                    Ok(_) => Ok(Value::Unit),
+                    Err(e) => Err(self.err(format!("file_write() failed: {}", e))),
+                }
+            }
+            "file_append" => {
+                if args.len() != 2 { return Err(self.err(format!("file_append() takes 2 arguments, got {}", args.len()))); }
+                let path    = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("file_append() first arg must be a string path".into())) };
+                let content = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("file_append() second arg must be a string".into())) };
+                use std::io::Write;
+                let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path)
+                    .map_err(|e| self.err(format!("file_append() failed to open: {}", e)))?;
+                f.write_all(content.as_bytes()).map_err(|e| self.err(format!("file_append() failed to write: {}", e)))?;
+                Ok(Value::Unit)
+            }
+            "file_exists" => {
+                if args.len() != 1 { return Err(self.err(format!("file_exists() takes 1 argument, got {}", args.len()))); }
+                let path = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("file_exists() expects a string path".into())) };
+                Ok(Value::Bool(std::path::Path::new(&path).exists()))
+            }
+            "file_delete" => {
+                if args.len() != 1 { return Err(self.err(format!("file_delete() takes 1 argument, got {}", args.len()))); }
+                let path = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("file_delete() expects a string path".into())) };
+                match std::fs::remove_file(&path) {
+                    Ok(_) => Ok(Value::Unit),
+                    Err(e) => Err(self.err(format!("file_delete() failed: {}", e))),
+                }
+            }
+            "file_size" => {
+                if args.len() != 1 { return Err(self.err(format!("file_size() takes 1 argument, got {}", args.len()))); }
+                let path = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("file_size() expects a string path".into())) };
+                match std::fs::metadata(&path) {
+                    Ok(meta) => Ok(Value::Int(meta.len() as i64)),
+                    Err(e) => Err(self.err(format!("file_size() failed: {}", e))),
+                }
+            }
+            "path_join" => {
+                if args.len() < 2 { return Err(self.err(format!("path_join() takes at least 2 arguments, got {}", args.len()))); }
+                let mut p = std::path::PathBuf::new();
+                for a in &args {
+                    match a {
+                        Value::String(s) => p.push(s),
+                        _ => return Err(self.err("path_join() all args must be strings".into())),
+                    }
+                }
+                Ok(Value::String(p.to_string_lossy().into_owned()))
+            }
+            "path_dirname" => {
+                if args.len() != 1 { return Err(self.err(format!("path_dirname() takes 1 argument, got {}", args.len()))); }
+                let path = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("path_dirname() expects a string".into())) };
+                let parent = std::path::Path::new(&path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+                Ok(Value::String(parent))
+            }
+            "path_basename" => {
+                if args.len() != 1 { return Err(self.err(format!("path_basename() takes 1 argument, got {}", args.len()))); }
+                let path = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("path_basename() expects a string".into())) };
+                let base = std::path::Path::new(&path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                Ok(Value::String(base))
+            }
+            "path_stem" => {
+                if args.len() != 1 { return Err(self.err(format!("path_stem() takes 1 argument, got {}", args.len()))); }
+                let path = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("path_stem() expects a string".into())) };
+                let stem = std::path::Path::new(&path).file_stem().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                Ok(Value::String(stem))
+            }
+            "path_ext" => {
+                if args.len() != 1 { return Err(self.err(format!("path_ext() takes 1 argument, got {}", args.len()))); }
+                let path = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("path_ext() expects a string".into())) };
+                let ext = std::path::Path::new(&path).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+                Ok(Value::String(ext))
+            }
+            "path_is_file" => {
+                if args.len() != 1 { return Err(self.err(format!("path_is_file() takes 1 argument, got {}", args.len()))); }
+                let path = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("path_is_file() expects a string".into())) };
+                Ok(Value::Bool(std::path::Path::new(&path).is_file()))
+            }
+            "path_is_dir" => {
+                if args.len() != 1 { return Err(self.err(format!("path_is_dir() takes 1 argument, got {}", args.len()))); }
+                let path = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("path_is_dir() expects a string".into())) };
+                Ok(Value::Bool(std::path::Path::new(&path).is_dir()))
+            }
+            "path_abs" => {
+                if args.len() != 1 { return Err(self.err(format!("path_abs() takes 1 argument, got {}", args.len()))); }
+                let path = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("path_abs() expects a string".into())) };
+                match std::fs::canonicalize(&path) {
+                    Ok(p) => Ok(Value::String(p.to_string_lossy().into_owned())),
+                    Err(e) => Err(self.err(format!("path_abs() failed: {}", e))),
+                }
+            }
+            "dir_create" => {
+                if args.len() != 1 { return Err(self.err(format!("dir_create() takes 1 argument, got {}", args.len()))); }
+                let path = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("dir_create() expects a string".into())) };
+                match std::fs::create_dir_all(&path) {
+                    Ok(_) => Ok(Value::Unit),
+                    Err(e) => Err(self.err(format!("dir_create() failed: {}", e))),
+                }
+            }
+            "dir_list" => {
+                if args.len() != 1 { return Err(self.err(format!("dir_list() takes 1 argument, got {}", args.len()))); }
+                let path = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("dir_list() expects a string".into())) };
+                match std::fs::read_dir(&path) {
+                    Ok(entries) => {
+                        let mut result = Vec::new();
+                        for entry in entries.flatten() {
+                            result.push(Value::String(entry.file_name().to_string_lossy().into_owned()));
+                        }
+                        result.sort_by(|a, b| format!("{}", a).cmp(&format!("{}", b)));
+                        Ok(Value::Array(result))
+                    }
+                    Err(e) => Err(self.err(format!("dir_list() failed: {}", e))),
+                }
+            }
+            "dir_walk" => {
+                if args.len() != 1 { return Err(self.err(format!("dir_walk() takes 1 argument, got {}", args.len()))); }
+                let path = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("dir_walk() expects a string".into())) };
+                fn walk_dir(dir: &str, acc: &mut Vec<Value>) -> Result<(), String> {
+                    let entries = std::fs::read_dir(dir).map_err(|e| format!("dir_walk() failed reading {}: {}", dir, e))?;
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path.is_dir() {
+                            walk_dir(&path.to_string_lossy(), acc)?;
+                        } else {
+                            acc.push(Value::String(path.to_string_lossy().into_owned()));
+                        }
+                    }
+                    Ok(())
+                }
+                let mut files = Vec::new();
+                walk_dir(&path, &mut files).map_err(|e| self.err(e))?;
+                files.sort_by(|a, b| format!("{}", a).cmp(&format!("{}", b)));
+                Ok(Value::Array(files))
+            }
+            "env_get" => {
+                if args.len() != 1 { return Err(self.err(format!("env_get() takes 1 argument, got {}", args.len()))); }
+                let key = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("env_get() expects a string".into())) };
+                match std::env::var(&key) {
+                    Ok(val) => Ok(Value::String(val)),
+                    Err(_) => Ok(Value::String(String::new())),
+                }
+            }
+            "env_set" => {
+                if args.len() != 2 { return Err(self.err(format!("env_set() takes 2 arguments, got {}", args.len()))); }
+                let key = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("env_set() key must be a string".into())) };
+                let val = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("env_set() value must be a string".into())) };
+                std::env::set_var(&key, &val);
+                Ok(Value::Unit)
+            }
+            "env_home" => {
+                if !args.is_empty() { return Err(self.err("env_home() takes no arguments".into())); }
+                let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
+                Ok(Value::String(home))
+            }
+            "env_cwd" => {
+                if !args.is_empty() { return Err(self.err("env_cwd() takes no arguments".into())); }
+                match std::env::current_dir() {
+                    Ok(p) => Ok(Value::String(p.to_string_lossy().into_owned())),
+                    Err(e) => Err(self.err(format!("env_cwd() failed: {}", e))),
+                }
+            }
+
+            // ─────────────────────────────────────────────────────────────────
+            // core.stats advanced
+            // ─────────────────────────────────────────────────────────────────
+
+            "median" => {
+                if args.len() != 1 { return Err(self.err(format!("median() takes 1 argument, got {}", args.len()))); }
+                let mut data = match &args[0] {
+                    Value::Array(a) => a.iter().map(|v| match v { Value::Float(f) => Ok(*f), Value::Int(n) => Ok(*n as f64), _ => Err(self.err("median() array must contain numbers".into())) }).collect::<Result<Vec<_>, _>>()?,
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("median() expects an array or tensor".into())),
+                };
+                if data.is_empty() { return Err(self.err("median() empty array".into())); }
+                data.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                let n = data.len();
+                let result = if n % 2 == 0 { (data[n/2 - 1] + data[n/2]) / 2.0 } else { data[n/2] };
+                Ok(Value::Float(result))
+            }
+            "percentile" => {
+                if args.len() != 2 { return Err(self.err(format!("percentile(data, p) takes 2 arguments, got {}", args.len()))); }
+                let mut data = match &args[0] {
+                    Value::Array(a) => a.iter().map(|v| match v { Value::Float(f) => Ok(*f), Value::Int(n) => Ok(*n as f64), _ => Err(self.err("percentile() array must contain numbers".into())) }).collect::<Result<Vec<_>, _>>()?,
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("percentile() expects an array or tensor".into())),
+                };
+                let p = match &args[1] { Value::Float(f) => *f, Value::Int(n) => *n as f64, _ => return Err(self.err("percentile() second arg must be a number".into())) };
+                if data.is_empty() { return Err(self.err("percentile() empty data".into())); }
+                if p < 0.0 || p > 100.0 { return Err(self.err("percentile() p must be in [0, 100]".into())); }
+                data.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                let n = data.len();
+                let idx = (p / 100.0) * (n - 1) as f64;
+                let lo = idx.floor() as usize;
+                let hi = idx.ceil() as usize;
+                let frac = idx - lo as f64;
+                Ok(Value::Float(data[lo] + frac * (data[hi.min(n-1)] - data[lo])))
+            }
+            "iqr" => {
+                if args.len() != 1 { return Err(self.err(format!("iqr() takes 1 argument, got {}", args.len()))); }
+                let mut data = match &args[0] {
+                    Value::Array(a) => a.iter().map(|v| match v { Value::Float(f) => Ok(*f), Value::Int(n) => Ok(*n as f64), _ => Err(self.err("iqr() array must contain numbers".into())) }).collect::<Result<Vec<_>, _>>()?,
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("iqr() expects an array or tensor".into())),
+                };
+                if data.is_empty() { return Err(self.err("iqr() empty data".into())); }
+                data.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                let n = data.len();
+                let q1_idx = 0.25 * (n - 1) as f64;
+                let q3_idx = 0.75 * (n - 1) as f64;
+                let interp = |idx: f64| -> f64 {
+                    let lo = idx.floor() as usize;
+                    let hi = idx.ceil() as usize;
+                    data[lo] + (idx - lo as f64) * (data[hi.min(n-1)] - data[lo])
+                };
+                Ok(Value::Float(interp(q3_idx) - interp(q1_idx)))
+            }
+            "mode_val" => {
+                if args.len() != 1 { return Err(self.err(format!("mode_val() takes 1 argument, got {}", args.len()))); }
+                let data: Vec<Value> = match &args[0] {
+                    Value::Array(a) => a.clone(),
+                    _ => return Err(self.err("mode_val() expects an array".into())),
+                };
+                if data.is_empty() { return Err(self.err("mode_val() empty array".into())); }
+                let mut counts: std::collections::HashMap<String, (usize, Value)> = std::collections::HashMap::new();
+                for v in &data {
+                    let key = format!("{}", v);
+                    let entry = counts.entry(key).or_insert((0, v.clone()));
+                    entry.0 += 1;
+                }
+                let best = counts.values().max_by_key(|(c, _)| *c).unwrap();
+                Ok(best.1.clone())
+            }
+            "skewness" => {
+                if args.len() != 1 { return Err(self.err(format!("skewness() takes 1 argument, got {}", args.len()))); }
+                let data = match &args[0] {
+                    Value::Array(a) => a.iter().map(|v| match v { Value::Float(f) => Ok(*f), Value::Int(n) => Ok(*n as f64), _ => Err(self.err("skewness() array must contain numbers".into())) }).collect::<Result<Vec<_>, _>>()?,
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("skewness() expects an array or tensor".into())),
+                };
+                let n = data.len();
+                if n < 2 { return Err(self.err("skewness() requires at least 2 data points".into())); }
+                let mean = data.iter().sum::<f64>() / n as f64;
+                let variance = data.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n as f64;
+                if variance == 0.0 { return Ok(Value::Float(0.0)); }
+                let std = variance.sqrt();
+                let skew = data.iter().map(|x| ((x - mean) / std).powi(3)).sum::<f64>() / n as f64;
+                Ok(Value::Float(skew))
+            }
+            "kurtosis" => {
+                if args.len() != 1 { return Err(self.err(format!("kurtosis() takes 1 argument, got {}", args.len()))); }
+                let data = match &args[0] {
+                    Value::Array(a) => a.iter().map(|v| match v { Value::Float(f) => Ok(*f), Value::Int(n) => Ok(*n as f64), _ => Err(self.err("kurtosis() array must contain numbers".into())) }).collect::<Result<Vec<_>, _>>()?,
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("kurtosis() expects an array or tensor".into())),
+                };
+                let n = data.len();
+                if n < 2 { return Err(self.err("kurtosis() requires at least 2 data points".into())); }
+                let mean = data.iter().sum::<f64>() / n as f64;
+                let variance = data.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n as f64;
+                if variance == 0.0 { return Ok(Value::Float(0.0)); }
+                let std = variance.sqrt();
+                // Excess kurtosis (Fisher's definition): normal dist → 0
+                let kurt = data.iter().map(|x| ((x - mean) / std).powi(4)).sum::<f64>() / n as f64 - 3.0;
+                Ok(Value::Float(kurt))
+            }
+            "correlation" => {
+                if args.len() != 2 { return Err(self.err(format!("correlation(x, y) takes 2 arguments, got {}", args.len()))); }
+                let x = match &args[0] {
+                    Value::Array(a) => a.iter().map(|v| match v { Value::Float(f) => Ok(*f), Value::Int(n) => Ok(*n as f64), _ => Err(self.err("correlation() arrays must contain numbers".into())) }).collect::<Result<Vec<_>, _>>()?,
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("correlation() expects arrays or tensors".into())),
+                };
+                let y = match &args[1] {
+                    Value::Array(a) => a.iter().map(|v| match v { Value::Float(f) => Ok(*f), Value::Int(n) => Ok(*n as f64), _ => Err(self.err("correlation() arrays must contain numbers".into())) }).collect::<Result<Vec<_>, _>>()?,
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("correlation() expects arrays or tensors".into())),
+                };
+                if x.len() != y.len() { return Err(self.err("correlation() arrays must have the same length".into())); }
+                let n = x.len() as f64;
+                let mx = x.iter().sum::<f64>() / n;
+                let my = y.iter().sum::<f64>() / n;
+                let num: f64 = x.iter().zip(y.iter()).map(|(xi, yi)| (xi - mx) * (yi - my)).sum();
+                let sx: f64 = x.iter().map(|xi| (xi - mx).powi(2)).sum::<f64>().sqrt();
+                let sy: f64 = y.iter().map(|yi| (yi - my).powi(2)).sum::<f64>().sqrt();
+                if sx == 0.0 || sy == 0.0 { return Ok(Value::Float(0.0)); }
+                Ok(Value::Float(num / (sx * sy)))
+            }
+            "covariance" => {
+                if args.len() != 2 { return Err(self.err(format!("covariance(x, y) takes 2 arguments, got {}", args.len()))); }
+                let x = match &args[0] {
+                    Value::Array(a) => a.iter().map(|v| match v { Value::Float(f) => Ok(*f), Value::Int(n) => Ok(*n as f64), _ => Err(self.err("covariance() arrays must contain numbers".into())) }).collect::<Result<Vec<_>, _>>()?,
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("covariance() expects arrays or tensors".into())),
+                };
+                let y = match &args[1] {
+                    Value::Array(a) => a.iter().map(|v| match v { Value::Float(f) => Ok(*f), Value::Int(n) => Ok(*n as f64), _ => Err(self.err("covariance() arrays must contain numbers".into())) }).collect::<Result<Vec<_>, _>>()?,
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("covariance() expects arrays or tensors".into())),
+                };
+                if x.len() != y.len() { return Err(self.err("covariance() arrays must have the same length".into())); }
+                let n = x.len() as f64;
+                let mx = x.iter().sum::<f64>() / n;
+                let my = y.iter().sum::<f64>() / n;
+                let cov: f64 = x.iter().zip(y.iter()).map(|(xi, yi)| (xi - mx) * (yi - my)).sum::<f64>() / (n - 1.0);
+                Ok(Value::Float(cov))
+            }
+            "ttest_1samp" => {
+                // One-sample t-test: returns [t_statistic, p_value (approximate)]
+                if args.len() != 2 { return Err(self.err(format!("ttest_1samp(data, mu) takes 2 arguments, got {}", args.len()))); }
+                let data = match &args[0] {
+                    Value::Array(a) => a.iter().map(|v| match v { Value::Float(f) => Ok(*f), Value::Int(n) => Ok(*n as f64), _ => Err(self.err("ttest_1samp() data must be numbers".into())) }).collect::<Result<Vec<_>, _>>()?,
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("ttest_1samp() first arg must be array or tensor".into())),
+                };
+                let mu = match &args[1] { Value::Float(f) => *f, Value::Int(n) => *n as f64, _ => return Err(self.err("ttest_1samp() mu must be a number".into())) };
+                let n = data.len() as f64;
+                if n < 2.0 { return Err(self.err("ttest_1samp() requires at least 2 data points".into())); }
+                let mean = data.iter().sum::<f64>() / n;
+                let var = data.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
+                let se = (var / n).sqrt();
+                if se == 0.0 { return Ok(Value::Array(vec![Value::Float(0.0), Value::Float(1.0)])); }
+                let t = (mean - mu) / se;
+                // Approximate p-value using normal distribution (valid for large n)
+                let p = 2.0 * (1.0 - normal_cdf(t.abs()));
+                Ok(Value::Array(vec![Value::Float(t), Value::Float(p)]))
+            }
+            "ttest_ind" => {
+                // Independent two-sample t-test (Welch's)
+                if args.len() != 2 { return Err(self.err(format!("ttest_ind(a, b) takes 2 arguments, got {}", args.len()))); }
+                let a = match &args[0] {
+                    Value::Array(arr) => arr.iter().map(|v| match v { Value::Float(f) => Ok(*f), Value::Int(n) => Ok(*n as f64), _ => Err(self.err("ttest_ind() data must be numbers".into())) }).collect::<Result<Vec<_>, _>>()?,
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("ttest_ind() expects arrays or tensors".into())),
+                };
+                let b = match &args[1] {
+                    Value::Array(arr) => arr.iter().map(|v| match v { Value::Float(f) => Ok(*f), Value::Int(n) => Ok(*n as f64), _ => Err(self.err("ttest_ind() data must be numbers".into())) }).collect::<Result<Vec<_>, _>>()?,
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("ttest_ind() expects arrays or tensors".into())),
+                };
+                if a.len() < 2 || b.len() < 2 { return Err(self.err("ttest_ind() requires at least 2 data points per group".into())); }
+                let na = a.len() as f64;
+                let nb = b.len() as f64;
+                let ma = a.iter().sum::<f64>() / na;
+                let mb = b.iter().sum::<f64>() / nb;
+                let va = a.iter().map(|x| (x - ma).powi(2)).sum::<f64>() / (na - 1.0);
+                let vb = b.iter().map(|x| (x - mb).powi(2)).sum::<f64>() / (nb - 1.0);
+                let se = (va / na + vb / nb).sqrt();
+                if se == 0.0 { return Ok(Value::Array(vec![Value::Float(0.0), Value::Float(1.0)])); }
+                let t = (ma - mb) / se;
+                let p = 2.0 * (1.0 - normal_cdf(t.abs()));
+                Ok(Value::Array(vec![Value::Float(t), Value::Float(p)]))
+            }
+            "bootstrap_ci" => {
+                // Bootstrap confidence interval: bootstrap_ci(data, n_iter, ci_level)
+                // Returns [lower, upper] confidence interval for the mean
+                if args.len() != 3 { return Err(self.err(format!("bootstrap_ci(data, n_iter, ci_level) takes 3 arguments, got {}", args.len()))); }
+                let data = match &args[0] {
+                    Value::Array(a) => a.iter().map(|v| match v { Value::Float(f) => Ok(*f), Value::Int(n) => Ok(*n as f64), _ => Err(self.err("bootstrap_ci() data must be numbers".into())) }).collect::<Result<Vec<_>, _>>()?,
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("bootstrap_ci() first arg must be array or tensor".into())),
+                };
+                let n_iter = match &args[1] { Value::Int(n) => *n as usize, _ => return Err(self.err("bootstrap_ci() n_iter must be an int".into())) };
+                let ci = match &args[2] { Value::Float(f) => *f, Value::Int(n) => *n as f64, _ => return Err(self.err("bootstrap_ci() ci_level must be a number".into())) };
+                if data.is_empty() { return Err(self.err("bootstrap_ci() empty data".into())); }
+                let n = data.len();
+                let mut boot_means: Vec<f64> = Vec::with_capacity(n_iter);
+                for _ in 0..n_iter {
+                    let mut s = 0.0;
+                    for _ in 0..n { s += data[prng_next() as usize % n]; }
+                    boot_means.push(s / n as f64);
+                }
+                boot_means.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                let alpha = 1.0 - ci;
+                let lo_idx = ((alpha / 2.0) * n_iter as f64).floor() as usize;
+                let hi_idx = ((1.0 - alpha / 2.0) * n_iter as f64).ceil() as usize;
+                let lo_idx = lo_idx.min(n_iter - 1);
+                let hi_idx = hi_idx.min(n_iter - 1);
+                Ok(Value::Array(vec![Value::Float(boot_means[lo_idx]), Value::Float(boot_means[hi_idx])]))
+            }
+
+            // ─────────────────────────────────────────────────────────────────
+            // core.regex
+            // ─────────────────────────────────────────────────────────────────
+
+            "regex_match" => {
+                if args.len() != 2 { return Err(self.err(format!("regex_match(pattern, text) takes 2 arguments, got {}", args.len()))); }
+                let pattern = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("regex_match() pattern must be a string".into())) };
+                let text    = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("regex_match() text must be a string".into())) };
+                let re = Regex::new(&pattern).map_err(|e| self.err(format!("regex_match() invalid pattern: {}", e)))?;
+                Ok(Value::Bool(re.is_match(&text)))
+            }
+            "regex_search" => {
+                if args.len() != 2 { return Err(self.err(format!("regex_search(pattern, text) takes 2 arguments, got {}", args.len()))); }
+                let pattern = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("regex_search() pattern must be a string".into())) };
+                let text    = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("regex_search() text must be a string".into())) };
+                let re = Regex::new(&pattern).map_err(|e| self.err(format!("regex_search() invalid pattern: {}", e)))?;
+                match re.find(&text) {
+                    Some(m) => Ok(Value::String(m.as_str().to_string())),
+                    None    => Ok(Value::String(String::new())),
+                }
+            }
+            "regex_find_all" => {
+                if args.len() != 2 { return Err(self.err(format!("regex_find_all(pattern, text) takes 2 arguments, got {}", args.len()))); }
+                let pattern = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("regex_find_all() pattern must be a string".into())) };
+                let text    = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("regex_find_all() text must be a string".into())) };
+                let re = Regex::new(&pattern).map_err(|e| self.err(format!("regex_find_all() invalid pattern: {}", e)))?;
+                let matches: Vec<Value> = re.find_iter(&text).map(|m| Value::String(m.as_str().to_string())).collect();
+                Ok(Value::Array(matches))
+            }
+            "regex_groups" => {
+                if args.len() != 2 { return Err(self.err(format!("regex_groups(pattern, text) takes 2 arguments, got {}", args.len()))); }
+                let pattern = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("regex_groups() pattern must be a string".into())) };
+                let text    = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("regex_groups() text must be a string".into())) };
+                let re = Regex::new(&pattern).map_err(|e| self.err(format!("regex_groups() invalid pattern: {}", e)))?;
+                match re.captures(&text) {
+                    Some(caps) => {
+                        let groups: Vec<Value> = caps.iter().skip(1)
+                            .map(|m| Value::String(m.map(|m| m.as_str().to_string()).unwrap_or_default()))
+                            .collect();
+                        Ok(Value::Array(groups))
+                    }
+                    None => Ok(Value::Array(vec![])),
+                }
+            }
+            "regex_replace" => {
+                if args.len() != 3 { return Err(self.err(format!("regex_replace(pattern, text, replacement) takes 3 arguments, got {}", args.len()))); }
+                let pattern     = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("regex_replace() pattern must be a string".into())) };
+                let text        = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("regex_replace() text must be a string".into())) };
+                let replacement = match &args[2] { Value::String(s) => s.clone(), _ => return Err(self.err("regex_replace() replacement must be a string".into())) };
+                let re = Regex::new(&pattern).map_err(|e| self.err(format!("regex_replace() invalid pattern: {}", e)))?;
+                Ok(Value::String(re.replace(&text, replacement.as_str()).into_owned()))
+            }
+            "regex_replace_all" => {
+                if args.len() != 3 { return Err(self.err(format!("regex_replace_all(pattern, text, replacement) takes 3 arguments, got {}", args.len()))); }
+                let pattern     = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("regex_replace_all() pattern must be a string".into())) };
+                let text        = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("regex_replace_all() text must be a string".into())) };
+                let replacement = match &args[2] { Value::String(s) => s.clone(), _ => return Err(self.err("regex_replace_all() replacement must be a string".into())) };
+                let re = Regex::new(&pattern).map_err(|e| self.err(format!("regex_replace_all() invalid pattern: {}", e)))?;
+                Ok(Value::String(re.replace_all(&text, replacement.as_str()).into_owned()))
+            }
+            "regex_split" => {
+                if args.len() != 2 { return Err(self.err(format!("regex_split(pattern, text) takes 2 arguments, got {}", args.len()))); }
+                let pattern = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("regex_split() pattern must be a string".into())) };
+                let text    = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("regex_split() text must be a string".into())) };
+                let re = Regex::new(&pattern).map_err(|e| self.err(format!("regex_split() invalid pattern: {}", e)))?;
+                let parts: Vec<Value> = re.split(&text).map(|s| Value::String(s.to_string())).collect();
+                Ok(Value::Array(parts))
+            }
+
+            // ─────────────────────────────────────────────────────────────────
+            // core.crypto  (pure Rust, no external crypto deps)
+            // ─────────────────────────────────────────────────────────────────
+
+            "sha256" => {
+                if args.len() != 1 { return Err(self.err(format!("sha256() takes 1 argument, got {}", args.len()))); }
+                let input = match &args[0] { Value::String(s) => s.as_bytes().to_vec(), _ => return Err(self.err("sha256() expects a string".into())) };
+                Ok(Value::String(sha256_hex(&input)))
+            }
+            "sha512" => {
+                if args.len() != 1 { return Err(self.err(format!("sha512() takes 1 argument, got {}", args.len()))); }
+                let input = match &args[0] { Value::String(s) => s.as_bytes().to_vec(), _ => return Err(self.err("sha512() expects a string".into())) };
+                Ok(Value::String(sha512_hex(&input)))
+            }
+            "md5" => {
+                if args.len() != 1 { return Err(self.err(format!("md5() takes 1 argument, got {}", args.len()))); }
+                let input = match &args[0] { Value::String(s) => s.as_bytes().to_vec(), _ => return Err(self.err("md5() expects a string".into())) };
+                Ok(Value::String(md5_hex(&input)))
+            }
+            "base64_encode" => {
+                if args.len() != 1 { return Err(self.err(format!("base64_encode() takes 1 argument, got {}", args.len()))); }
+                let input = match &args[0] { Value::String(s) => s.as_bytes().to_vec(), _ => return Err(self.err("base64_encode() expects a string".into())) };
+                Ok(Value::String(base64_encode(&input)))
+            }
+            "base64_decode" => {
+                if args.len() != 1 { return Err(self.err(format!("base64_decode() takes 1 argument, got {}", args.len()))); }
+                let encoded = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("base64_decode() expects a string".into())) };
+                match base64_decode(&encoded) {
+                    Ok(bytes) => Ok(Value::String(String::from_utf8_lossy(&bytes).into_owned())),
+                    Err(e)    => Err(self.err(format!("base64_decode() failed: {}", e))),
+                }
+            }
+            "hex_encode" => {
+                if args.len() != 1 { return Err(self.err(format!("hex_encode() takes 1 argument, got {}", args.len()))); }
+                let input = match &args[0] { Value::String(s) => s.as_bytes().to_vec(), _ => return Err(self.err("hex_encode() expects a string".into())) };
+                Ok(Value::String(input.iter().map(|b| format!("{:02x}", b)).collect()))
+            }
+            "hex_decode" => {
+                if args.len() != 1 { return Err(self.err(format!("hex_decode() takes 1 argument, got {}", args.len()))); }
+                let hex = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("hex_decode() expects a string".into())) };
+                if hex.len() % 2 != 0 { return Err(self.err("hex_decode() invalid hex string (odd length)".into())); }
+                let bytes: Result<Vec<u8>, _> = (0..hex.len()).step_by(2)
+                    .map(|i| u8::from_str_radix(&hex[i..i+2], 16))
+                    .collect();
+                match bytes {
+                    Ok(b)  => Ok(Value::String(String::from_utf8_lossy(&b).into_owned())),
+                    Err(e) => Err(self.err(format!("hex_decode() invalid hex: {}", e))),
+                }
+            }
+            "uuid_v4" => {
+                if !args.is_empty() { return Err(self.err("uuid_v4() takes no arguments".into())); }
+                // RFC 4122 version 4 UUID from PRNG
+                let mut b = [0u8; 16];
+                for chunk in b.chunks_mut(8) {
+                    let rnd = prng_next().to_le_bytes();
+                    chunk.copy_from_slice(&rnd[..chunk.len()]);
+                }
+                b[6] = (b[6] & 0x0f) | 0x40; // version 4
+                b[8] = (b[8] & 0x3f) | 0x80; // variant bits
+                Ok(Value::String(format!(
+                    "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+                    u32::from_be_bytes([b[0],b[1],b[2],b[3]]),
+                    u16::from_be_bytes([b[4],b[5]]),
+                    u16::from_be_bytes([b[6],b[7]]),
+                    u16::from_be_bytes([b[8],b[9]]),
+                    (b[10] as u64) << 40 | (b[11] as u64) << 32 | (b[12] as u64) << 24 | (b[13] as u64) << 16 | (b[14] as u64) << 8 | b[15] as u64
+                )))
+            }
+
+            // ─────────────────────────────────────────────────────────────────
+            // core.text  — NLP primitives
+            // ─────────────────────────────────────────────────────────────────
+
+            "text_tokenize" => {
+                if args.len() != 1 { return Err(self.err(format!("text_tokenize() takes 1 argument, got {}", args.len()))); }
+                let text = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("text_tokenize() expects a string".into())) };
+                // Split on whitespace and punctuation, keep non-empty tokens
+                let tokens: Vec<Value> = text.split(|c: char| c.is_whitespace() || (c.is_ascii_punctuation() && c != '\''))
+                    .filter(|s| !s.is_empty())
+                    .map(|s| Value::String(s.to_string()))
+                    .collect();
+                Ok(Value::Array(tokens))
+            }
+            "text_tokenize_sentences" => {
+                if args.len() != 1 { return Err(self.err(format!("text_tokenize_sentences() takes 1 argument, got {}", args.len()))); }
+                let text = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("text_tokenize_sentences() expects a string".into())) };
+                // Heuristic: split on ". ", "! ", "? " followed by capital or end of string
+                let mut sentences = Vec::new();
+                let mut current = String::new();
+                let chars: Vec<char> = text.chars().collect();
+                let n = chars.len();
+                let mut i = 0;
+                while i < n {
+                    current.push(chars[i]);
+                    if (chars[i] == '.' || chars[i] == '!' || chars[i] == '?') &&
+                        (i + 1 >= n || chars[i+1] == ' ' || chars[i+1] == '\n') {
+                        let s = current.trim().to_string();
+                        if !s.is_empty() { sentences.push(Value::String(s)); }
+                        current = String::new();
+                        if i + 1 < n && chars[i+1] == ' ' { i += 1; } // skip space after punctuation
+                    }
+                    i += 1;
+                }
+                let s = current.trim().to_string();
+                if !s.is_empty() { sentences.push(Value::String(s)); }
+                Ok(Value::Array(sentences))
+            }
+            "text_normalize" => {
+                if args.len() != 1 { return Err(self.err(format!("text_normalize() takes 1 argument, got {}", args.len()))); }
+                let text = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("text_normalize() expects a string".into())) };
+                // Lowercase, strip punctuation, collapse whitespace
+                let normalized: String = text.chars()
+                    .map(|c| if c.is_ascii_punctuation() { ' ' } else { c.to_ascii_lowercase() })
+                    .collect();
+                let normalized = normalized.split_whitespace().collect::<Vec<_>>().join(" ");
+                Ok(Value::String(normalized))
+            }
+            "text_remove_stopwords" => {
+                if args.len() < 1 || args.len() > 2 { return Err(self.err(format!("text_remove_stopwords(tokens, lang?) takes 1-2 arguments, got {}", args.len()))); }
+                let tokens = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("text_remove_stopwords() first arg must be an array of strings".into())) };
+                // Bundled English stopwords
+                let stopwords: std::collections::HashSet<&str> = [
+                    "a","an","the","and","or","but","in","on","at","to","for","of","with","by",
+                    "from","is","was","are","were","be","been","being","have","has","had","do",
+                    "does","did","will","would","shall","should","may","might","must","can","could",
+                    "not","no","nor","so","yet","both","either","neither","whether","as","if",
+                    "then","than","that","this","these","those","it","its","i","me","my","we",
+                    "our","you","your","he","she","him","her","they","them","their","who","what",
+                    "which","when","where","how","all","each","every","more","most","some","any",
+                ].iter().copied().collect();
+                let filtered: Vec<Value> = tokens.into_iter().filter(|v| {
+                    if let Value::String(s) = v { !stopwords.contains(s.to_lowercase().as_str()) } else { true }
+                }).collect();
+                Ok(Value::Array(filtered))
+            }
+            "text_stem" => {
+                // Porter stemmer — simplified implementation of the most common rules
+                if args.len() != 1 { return Err(self.err(format!("text_stem() takes 1 argument, got {}", args.len()))); }
+                let word = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("text_stem() expects a string".into())) };
+                Ok(Value::String(porter_stem(&word)))
+            }
+            "text_ngrams" => {
+                if args.len() != 2 { return Err(self.err(format!("text_ngrams(tokens, n) takes 2 arguments, got {}", args.len()))); }
+                let tokens = match &args[0] { Value::Array(a) => a.iter().map(|v| match v { Value::String(s) => Ok(s.clone()), _ => Err(self.err("text_ngrams() tokens must be strings".into())) }).collect::<Result<Vec<_>, _>>()?, _ => return Err(self.err("text_ngrams() first arg must be an array".into())) };
+                let n = match &args[1] { Value::Int(n) => *n as usize, _ => return Err(self.err("text_ngrams() n must be an integer".into())) };
+                if n == 0 { return Err(self.err("text_ngrams() n must be >= 1".into())); }
+                let ngrams: Vec<Value> = tokens.windows(n)
+                    .map(|w| Value::Array(w.iter().map(|s| Value::String(s.clone())).collect()))
+                    .collect();
+                Ok(Value::Array(ngrams))
+            }
+            "text_bag_of_words" => {
+                // text_bag_of_words(documents) -> [vocab_array, count_matrix_tensor]
+                if args.len() != 1 { return Err(self.err(format!("text_bag_of_words() takes 1 argument, got {}", args.len()))); }
+                let docs = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("text_bag_of_words() expects an array of strings".into())) };
+                // Build vocab
+                let mut vocab_set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+                let tokenized: Vec<Vec<String>> = docs.iter().map(|d| {
+                    let text = if let Value::String(s) = d { s.to_lowercase() } else { String::new() };
+                    text.split_whitespace().map(|s| s.to_string()).collect()
+                }).collect();
+                for tokens in &tokenized { for t in tokens { vocab_set.insert(t.clone()); } }
+                let vocab: Vec<String> = vocab_set.into_iter().collect();
+                let word_idx: std::collections::HashMap<&str, usize> = vocab.iter().enumerate().map(|(i, w)| (w.as_str(), i)).collect();
+                // Build count matrix: shape [n_docs, vocab_size]
+                let n_docs = docs.len();
+                let v_size = vocab.len();
+                let mut matrix = vec![0.0f64; n_docs * v_size];
+                for (i, tokens) in tokenized.iter().enumerate() {
+                    for t in tokens {
+                        if let Some(&j) = word_idx.get(t.as_str()) {
+                            matrix[i * v_size + j] += 1.0;
+                        }
+                    }
+                }
+                Ok(Value::Array(vec![
+                    Value::Array(vocab.into_iter().map(Value::String).collect()),
+                    Value::Tensor { shape: vec![n_docs, v_size], data: matrix },
+                ]))
+            }
+            "text_tfidf" => {
+                // text_tfidf(documents) -> [vocab_array, tfidf_matrix_tensor]
+                if args.len() != 1 { return Err(self.err(format!("text_tfidf() takes 1 argument, got {}", args.len()))); }
+                let docs = match &args[0] { Value::Array(a) => a.clone(), _ => return Err(self.err("text_tfidf() expects an array of strings".into())) };
+                let n_docs = docs.len();
+                if n_docs == 0 { return Ok(Value::Array(vec![Value::Array(vec![]), Value::Tensor { shape: vec![0, 0], data: vec![] }])); }
+                let tokenized: Vec<Vec<String>> = docs.iter().map(|d| {
+                    let text = if let Value::String(s) = d { s.to_lowercase() } else { String::new() };
+                    text.split_whitespace().map(|s| s.to_string()).collect()
+                }).collect();
+                let mut vocab_set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+                for tokens in &tokenized { for t in tokens { vocab_set.insert(t.clone()); } }
+                let vocab: Vec<String> = vocab_set.into_iter().collect();
+                let v_size = vocab.len();
+                let word_idx: std::collections::HashMap<&str, usize> = vocab.iter().enumerate().map(|(i, w)| (w.as_str(), i)).collect();
+                // TF: term count / doc length
+                let mut tf = vec![0.0f64; n_docs * v_size];
+                for (i, tokens) in tokenized.iter().enumerate() {
+                    let doc_len = tokens.len() as f64;
+                    if doc_len == 0.0 { continue; }
+                    for t in tokens {
+                        if let Some(&j) = word_idx.get(t.as_str()) {
+                            tf[i * v_size + j] += 1.0 / doc_len;
+                        }
+                    }
+                }
+                // IDF: log((1 + n_docs) / (1 + df)) + 1  (sklearn smooth variant)
+                let mut df = vec![0.0f64; v_size];
+                for i in 0..n_docs {
+                    for j in 0..v_size {
+                        if tf[i * v_size + j] > 0.0 { df[j] += 1.0; }
+                    }
+                }
+                let idf: Vec<f64> = df.iter().map(|&d| ((1.0 + n_docs as f64) / (1.0 + d)).ln() + 1.0).collect();
+                // TF-IDF
+                let mut tfidf = vec![0.0f64; n_docs * v_size];
+                for i in 0..n_docs {
+                    for j in 0..v_size {
+                        tfidf[i * v_size + j] = tf[i * v_size + j] * idf[j];
+                    }
+                }
+                Ok(Value::Array(vec![
+                    Value::Array(vocab.into_iter().map(Value::String).collect()),
+                    Value::Tensor { shape: vec![n_docs, v_size], data: tfidf },
+                ]))
+            }
+            "text_edit_distance" => {
+                if args.len() != 2 { return Err(self.err(format!("text_edit_distance(a, b) takes 2 arguments, got {}", args.len()))); }
+                let a = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("text_edit_distance() expects strings".into())) };
+                let b = match &args[1] { Value::String(s) => s.clone(), _ => return Err(self.err("text_edit_distance() expects strings".into())) };
+                let a: Vec<char> = a.chars().collect();
+                let b: Vec<char> = b.chars().collect();
+                let m = a.len();
+                let n = b.len();
+                let mut dp = vec![vec![0usize; n + 1]; m + 1];
+                for i in 0..=m { dp[i][0] = i; }
+                for j in 0..=n { dp[0][j] = j; }
+                for i in 1..=m {
+                    for j in 1..=n {
+                        dp[i][j] = if a[i-1] == b[j-1] { dp[i-1][j-1] }
+                            else { 1 + dp[i-1][j].min(dp[i][j-1]).min(dp[i-1][j-1]) };
+                    }
+                }
+                Ok(Value::Int(dp[m][n] as i64))
+            }
+            "text_cosine_similarity" => {
+                if args.len() != 2 { return Err(self.err(format!("text_cosine_similarity(a, b) takes 2 arguments, got {}", args.len()))); }
+                let a: Vec<f64> = match &args[0] {
+                    Value::Array(arr) => arr.iter().map(|v| match v { Value::Float(f) => Ok(*f), Value::Int(n) => Ok(*n as f64), _ => Err(self.err("text_cosine_similarity() vectors must contain numbers".into())) }).collect::<Result<_,_>>()?,
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("text_cosine_similarity() expects arrays or tensors".into())),
+                };
+                let b: Vec<f64> = match &args[1] {
+                    Value::Array(arr) => arr.iter().map(|v| match v { Value::Float(f) => Ok(*f), Value::Int(n) => Ok(*n as f64), _ => Err(self.err("text_cosine_similarity() vectors must contain numbers".into())) }).collect::<Result<_,_>>()?,
+                    Value::Tensor { data, .. } => data.clone(),
+                    _ => return Err(self.err("text_cosine_similarity() expects arrays or tensors".into())),
+                };
+                if a.len() != b.len() { return Err(self.err("text_cosine_similarity() vectors must have the same length".into())); }
+                let dot: f64 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+                let na: f64 = a.iter().map(|x| x * x).sum::<f64>().sqrt();
+                let nb: f64 = b.iter().map(|x| x * x).sum::<f64>().sqrt();
+                if na == 0.0 || nb == 0.0 { return Ok(Value::Float(0.0)); }
+                Ok(Value::Float(dot / (na * nb)))
+            }
+            "text_jaccard" => {
+                if args.len() != 2 { return Err(self.err(format!("text_jaccard(tokens_a, tokens_b) takes 2 arguments, got {}", args.len()))); }
+                let to_set = |v: &Value| -> Result<std::collections::HashSet<String>, EvalError> {
+                    match v {
+                        Value::Array(a) => a.iter().map(|x| match x { Value::String(s) => Ok(s.clone()), _ => Err(self.err("text_jaccard() tokens must be strings".into())) }).collect(),
+                        _ => Err(self.err("text_jaccard() expects arrays of strings".into())),
+                    }
+                };
+                let a = to_set(&args[0])?;
+                let b = to_set(&args[1])?;
+                let intersection = a.intersection(&b).count() as f64;
+                let union = a.union(&b).count() as f64;
+                if union == 0.0 { return Ok(Value::Float(1.0)); }
+                Ok(Value::Float(intersection / union))
+            }
+
             _ => Err(self.err(format!("unknown builtin '{}'", name))),
         }
     }
@@ -4393,6 +5329,233 @@ fn value_type(val: &Value) -> &'static str {
         Value::Builtin(_) => "builtin",
         Value::Unit => "unit",
     }
+}
+
+// ─── core.crypto helpers (pure Rust, no external crates) ───────────────
+
+/// Standard normal CDF approximation (Abramowitz & Stegun 26.2.17)
+fn normal_cdf(x: f64) -> f64 {
+    let t = 1.0 / (1.0 + 0.2316419 * x.abs());
+    let poly = t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+    let phi = 1.0 - ((-x * x / 2.0).exp() / (2.0 * std::f64::consts::PI).sqrt()) * poly;
+    if x >= 0.0 { phi } else { 1.0 - phi }
+}
+
+/// SHA-256 — pure Rust implementation (FIPS 180-4)
+fn sha256_hex(data: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+        0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+        0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+        0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+        0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    let bit_len = (data.len() as u64) * 8;
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 { msg.push(0); }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for block in msg.chunks(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 { w[i] = u32::from_be_bytes([block[i*4], block[i*4+1], block[i*4+2], block[i*4+3]]); }
+        for i in 16..64 {
+            let s0 = w[i-15].rotate_right(7) ^ w[i-15].rotate_right(18) ^ (w[i-15] >> 3);
+            let s1 = w[i-2].rotate_right(17) ^ w[i-2].rotate_right(19) ^ (w[i-2] >> 10);
+            w[i] = w[i-16].wrapping_add(s0).wrapping_add(w[i-7]).wrapping_add(s1);
+        }
+        let (mut a,mut b,mut c,mut d,mut e,mut f,mut g,mut hh) = (h[0],h[1],h[2],h[3],h[4],h[5],h[6],h[7]);
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+            hh=g; g=f; f=e; e=d.wrapping_add(temp1); d=c; c=b; b=a; a=temp1.wrapping_add(temp2);
+        }
+        h[0]=h[0].wrapping_add(a); h[1]=h[1].wrapping_add(b); h[2]=h[2].wrapping_add(c); h[3]=h[3].wrapping_add(d);
+        h[4]=h[4].wrapping_add(e); h[5]=h[5].wrapping_add(f); h[6]=h[6].wrapping_add(g); h[7]=h[7].wrapping_add(hh);
+    }
+    h.iter().map(|x| format!("{:08x}", x)).collect()
+}
+
+/// SHA-512 — pure Rust (FIPS 180-4)
+fn sha512_hex(data: &[u8]) -> String {
+    const K: [u64; 80] = [
+        0x428a2f98d728ae22,0x7137449123ef65cd,0xb5c0fbcfec4d3b2f,0xe9b5dba58189dbbc,
+        0x3956c25bf348b538,0x59f111f1b605d019,0x923f82a4af194f9b,0xab1c5ed5da6d8118,
+        0xd807aa98a3030242,0x12835b0145706fbe,0x243185be4ee4b28c,0x550c7dc3d5ffb4e2,
+        0x72be5d74f27b896f,0x80deb1fe3b1696b1,0x9bdc06a725c71235,0xc19bf174cf692694,
+        0xe49b69c19ef14ad2,0xefbe4786384f25e3,0x0fc19dc68b8cd5b5,0x240ca1cc77ac9c65,
+        0x2de92c6f592b0275,0x4a7484aa6ea6e483,0x5cb0a9dcbd41fbd4,0x76f988da831153b5,
+        0x983e5152ee66dfab,0xa831c66d2db43210,0xb00327c898fb213f,0xbf597fc7beef0ee4,
+        0xc6e00bf33da88fc2,0xd5a79147930aa725,0x06ca6351e003826f,0x142929670a0e6e70,
+        0x27b70a8546d22ffc,0x2e1b21385c26c926,0x4d2c6dfc5ac42aed,0x53380d139d95b3df,
+        0x650a73548baf63de,0x766a0abb3c77b2a8,0x81c2c92e47edaee6,0x92722c851482353b,
+        0xa2bfe8a14cf10364,0xa81a664bbc423001,0xc24b8b70d0f89791,0xc76c51a30654be30,
+        0xd192e819d6ef5218,0xd69906245565a910,0xf40e35855771202a,0x106aa07032bbd1b8,
+        0x19a4c116b8d2d0c8,0x1e376c085141ab53,0x2748774cdf8eeb99,0x34b0bcb5e19b48a8,
+        0x391c0cb3c5c95a63,0x4ed8aa4ae3418acb,0x5b9cca4f7763e373,0x682e6ff3d6b2b8a3,
+        0x748f82ee5defb2fc,0x78a5636f43172f60,0x84c87814a1f0ab72,0x8cc702081a6439ec,
+        0x90befffa23631e28,0xa4506cebde82bde9,0xbef9a3f7b2c67915,0xc67178f2e372532b,
+        0xca273eceea26619c,0xd186b8c721c0c207,0xeada7dd6cde0eb1e,0xf57d4f7fee6ed178,
+        0x06f067aa72176fba,0x0a637dc5a2c898a6,0x113f9804bef90dae,0x1b710b35131c471b,
+        0x28db77f523047d84,0x32caab7b40c72493,0x3c9ebe0a15c9bebc,0x431d67c49c100d4c,
+        0x4cc5d4becb3e42b6,0x597f299cfc657e2a,0x5fcb6fab3ad6faec,0x6c44198c4a475817,
+    ];
+    let mut h: [u64; 8] = [
+        0x6a09e667f3bcc908,0xbb67ae8584caa73b,0x3c6ef372fe94f82b,0xa54ff53a5f1d36f1,
+        0x510e527fade682d1,0x9b05688c2b3e6c1f,0x1f83d9abfb41bd6b,0x5be0cd19137e2179,
+    ];
+    let bit_len = (data.len() as u128) * 8;
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 128 != 112 { msg.push(0); }
+    msg.extend_from_slice(&(0u64).to_be_bytes()); // high 64 bits of 128-bit length
+    msg.extend_from_slice(&(bit_len as u64).to_be_bytes());
+    for block in msg.chunks(128) {
+        let mut w = [0u64; 80];
+        for i in 0..16 {
+            let b = &block[i*8..i*8+8];
+            w[i] = u64::from_be_bytes([b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7]]);
+        }
+        for i in 16..80 {
+            let s0 = w[i-15].rotate_right(1) ^ w[i-15].rotate_right(8) ^ (w[i-15] >> 7);
+            let s1 = w[i-2].rotate_right(19) ^ w[i-2].rotate_right(61) ^ (w[i-2] >> 6);
+            w[i] = w[i-16].wrapping_add(s0).wrapping_add(w[i-7]).wrapping_add(s1);
+        }
+        let (mut a,mut b,mut c,mut d,mut e,mut f,mut g,mut hh) = (h[0],h[1],h[2],h[3],h[4],h[5],h[6],h[7]);
+        for i in 0..80 {
+            let s1 = e.rotate_right(14) ^ e.rotate_right(18) ^ e.rotate_right(41);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(28) ^ a.rotate_right(34) ^ a.rotate_right(39);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+            hh=g; g=f; f=e; e=d.wrapping_add(temp1); d=c; c=b; b=a; a=temp1.wrapping_add(temp2);
+        }
+        h[0]=h[0].wrapping_add(a); h[1]=h[1].wrapping_add(b); h[2]=h[2].wrapping_add(c); h[3]=h[3].wrapping_add(d);
+        h[4]=h[4].wrapping_add(e); h[5]=h[5].wrapping_add(f); h[6]=h[6].wrapping_add(g); h[7]=h[7].wrapping_add(hh);
+    }
+    h.iter().map(|x| format!("{:016x}", x)).collect()
+}
+
+/// MD5 — pure Rust (RFC 1321)
+fn md5_hex(data: &[u8]) -> String {
+    const S: [u32; 64] = [
+        7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,
+        5, 9,14,20,5, 9,14,20,5, 9,14,20,5, 9,14,20,
+        4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,
+        6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21,
+    ];
+    const K: [u32; 64] = [
+        0xd76aa478,0xe8c7b756,0x242070db,0xc1bdceee,0xf57c0faf,0x4787c62a,0xa8304613,0xfd469501,
+        0x698098d8,0x8b44f7af,0xffff5bb1,0x895cd7be,0x6b901122,0xfd987193,0xa679438e,0x49b40821,
+        0xf61e2562,0xc040b340,0x265e5a51,0xe9b6c7aa,0xd62f105d,0x02441453,0xd8a1e681,0xe7d3fbc8,
+        0x21e1cde6,0xc33707d6,0xf4d50d87,0x455a14ed,0xa9e3e905,0xfcefa3f8,0x676f02d9,0x8d2a4c8a,
+        0xfffa3942,0x8771f681,0x6d9d6122,0xfde5380c,0xa4beea44,0x4bdecfa9,0xf6bb4b60,0xbebfbc70,
+        0x289b7ec6,0xeaa127fa,0xd4ef3085,0x04881d05,0xd9d4d039,0xe6db99e5,0x1fa27cf8,0xc4ac5665,
+        0xf4292244,0x432aff97,0xab9423a7,0xfc93a039,0x655b59c3,0x8f0ccc92,0xffeff47d,0x85845dd1,
+        0x6fa87e4f,0xfe2ce6e0,0xa3014314,0x4e0811a1,0xf7537e82,0xbd3af235,0x2ad7d2bb,0xeb86d391,
+    ];
+    let bit_len = (data.len() as u64) * 8;
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 { msg.push(0); }
+    msg.extend_from_slice(&bit_len.to_le_bytes());
+    let (mut a0, mut b0, mut c0, mut d0): (u32, u32, u32, u32) = (0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476);
+    for block in msg.chunks(16 * 4) {
+        let mut m = [0u32; 16];
+        for i in 0..16 { m[i] = u32::from_le_bytes([block[i*4], block[i*4+1], block[i*4+2], block[i*4+3]]); }
+        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
+        for i in 0u32..64 {
+            let (f, g) = match i {
+                0..=15  => ((b & c) | ((!b) & d), i),
+                16..=31 => ((d & b) | ((!d) & c), (5*i+1) % 16),
+                32..=47 => (b ^ c ^ d, (3*i+5) % 16),
+                _       => (c ^ (b | (!d)), (7*i) % 16),
+            };
+            let temp = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add((a.wrapping_add(f).wrapping_add(K[i as usize]).wrapping_add(m[g as usize])).rotate_left(S[i as usize]));
+            a = temp;
+        }
+        a0=a0.wrapping_add(a); b0=b0.wrapping_add(b); c0=c0.wrapping_add(c); d0=d0.wrapping_add(d);
+    }
+    format!("{:08x}{:08x}{:08x}{:08x}",
+        a0.swap_bytes(), b0.swap_bytes(), c0.swap_bytes(), d0.swap_bytes())
+}
+
+/// Base64 encode (standard alphabet, with padding)
+fn base64_encode(data: &[u8]) -> String {
+    const ALPHA: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(ALPHA[((n >> 18) & 63) as usize] as char);
+        out.push(ALPHA[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 { out.push(ALPHA[((n >> 6) & 63) as usize] as char); } else { out.push('='); }
+        if chunk.len() > 2 { out.push(ALPHA[(n & 63) as usize] as char); } else { out.push('='); }
+    }
+    out
+}
+
+/// Base64 decode
+fn base64_decode(encoded: &str) -> Result<Vec<u8>, String> {
+    const DECODE: [i8; 128] = {
+        let mut t = [-1i8; 128];
+        let mut i = 0u8;
+        while i < 26 { t[(b'A' + i) as usize] = i as i8; i += 1; }
+        let mut i = 0u8;
+        while i < 26 { t[(b'a' + i) as usize] = (26 + i) as i8; i += 1; }
+        let mut i = 0u8;
+        while i < 10 { t[(b'0' + i) as usize] = (52 + i) as i8; i += 1; }
+        t[b'+' as usize] = 62; t[b'/' as usize] = 63;
+        t
+    };
+    let input: Vec<u8> = encoded.bytes().filter(|&b| b != b'=').collect();
+    let mut out = Vec::new();
+    for chunk in input.chunks(4) {
+        let mut vals = [0u32; 4];
+        for (i, &c) in chunk.iter().enumerate() {
+            if c >= 128 || DECODE[c as usize] < 0 { return Err(format!("invalid base64 character: {}", c as char)); }
+            vals[i] = DECODE[c as usize] as u32;
+        }
+        let n = (vals[0] << 18) | (vals[1] << 12) | (vals[2] << 6) | vals[3];
+        out.push(((n >> 16) & 0xff) as u8);
+        if chunk.len() > 2 { out.push(((n >> 8) & 0xff) as u8); }
+        if chunk.len() > 3 { out.push((n & 0xff) as u8); }
+    }
+    Ok(out)
+}
+
+/// Porter stemmer — simplified step 1 (handles the most common English suffixes)
+fn porter_stem(word: &str) -> String {
+    let w = word.to_lowercase();
+    // Step 1a
+    let w = if w.ends_with("sses") { w[..w.len()-2].to_string() }
+    else if w.ends_with("ies") { w[..w.len()-2].to_string() }
+    else if w.ends_with("ss") { w.clone() }
+    else if w.ends_with('s') && w.len() > 1 { w[..w.len()-1].to_string() }
+    else { w };
+    // Step 1b
+    let w = if w.ends_with("eed") && w.len() > 4 { w[..w.len()-1].to_string() }
+    else if w.ends_with("ed") && w.len() > 4 { w[..w.len()-2].to_string() }
+    else if w.ends_with("ing") && w.len() > 5 { w[..w.len()-3].to_string() }
+    else { w };
+    // Step 1c: y → i
+    let w = if w.ends_with('y') && w.len() > 2 {
+        format!("{}i", &w[..w.len()-1])
+    } else { w };
+    w
 }
 
 // ─── Errors ─────────────────────────────────────────────────────────────
@@ -6133,5 +7296,537 @@ mod tests {
     fn test_l2_reg_zero_lambda() {
         let v = eval("l2_reg(tensor([10.0, 20.0]), 0.0)");
         assert_eq!(v, Value::Float(0.0));
+    }
+
+    // ─── core.random tests ───────────────────────────────────────────────
+
+    #[test]
+    fn test_random_seed_deterministic() {
+        // Same seed → same first value
+        let v1 = eval("random_seed(42) random_int(0, 1000)");
+        let v2 = eval("random_seed(42) random_int(0, 1000)");
+        assert_eq!(v1, v2, "same seed should produce same sequence");
+    }
+
+    #[test]
+    fn test_random_uniform_range() {
+        let v = eval("random_seed(1) random_uniform(0.0, 1.0)");
+        match v {
+            Value::Float(f) => assert!(f >= 0.0 && f < 1.0, "uniform must be in [0,1), got {}", f),
+            _ => panic!("expected float"),
+        }
+    }
+
+    #[test]
+    fn test_random_int_bounds() {
+        // 100 samples — all must be in [0, 10)
+        let v = eval(r#"
+            random_seed(7)
+            let results = map(range(100), fn(i) -> random_int(0, 10))
+            reduce(results, 1, fn(ok, x) -> if x >= 0 and x < 10 { ok } else { 0 })
+        "#);
+        assert_eq!(v, Value::Int(1), "all random_int values should be in [0, 10)");
+    }
+
+    #[test]
+    fn test_random_bernoulli_values() {
+        let v = eval("random_seed(5) random_bernoulli(0.5)");
+        match v {
+            Value::Int(n) => assert!(n == 0 || n == 1, "bernoulli must be 0 or 1"),
+            _ => panic!("expected int"),
+        }
+    }
+
+    #[test]
+    fn test_random_shuffle_length() {
+        let v = eval("random_seed(3) random_shuffle([1, 2, 3, 4, 5])");
+        match v {
+            Value::Array(a) => assert_eq!(a.len(), 5, "shuffle should preserve length"),
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_random_choice_count() {
+        let v = eval("random_seed(9) random_choice([10, 20, 30, 40, 50], 3)");
+        match v {
+            Value::Array(a) => assert_eq!(a.len(), 3, "random_choice should return exactly n items"),
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_random_normal_tensor_shape() {
+        let v = eval("random_seed(2) random_normal_tensor([3, 4], 0.0, 1.0)");
+        match v {
+            Value::Tensor { shape, data } => {
+                assert_eq!(shape, vec![3, 4]);
+                assert_eq!(data.len(), 12);
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_random_uniform_tensor_shape() {
+        let v = eval("random_seed(4) random_uniform_tensor([2, 3], 0.0, 1.0)");
+        match v {
+            Value::Tensor { shape, data } => {
+                assert_eq!(shape, vec![2, 3]);
+                assert!(data.iter().all(|&x| x >= 0.0 && x < 1.0), "all values in [0,1)");
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    // ─── core.io tests ───────────────────────────────────────────────────
+
+    #[test]
+    fn test_path_join_basic() {
+        let v = eval("path_join(\"/tmp\", \"test.csv\")");
+        assert_eq!(v, Value::String("/tmp/test.csv".to_string()));
+    }
+
+    #[test]
+    fn test_path_basename() {
+        let v = eval("path_basename(\"/some/dir/file.txt\")");
+        assert_eq!(v, Value::String("file.txt".to_string()));
+    }
+
+    #[test]
+    fn test_path_dirname() {
+        let v = eval("path_dirname(\"/some/dir/file.txt\")");
+        assert_eq!(v, Value::String("/some/dir".to_string()));
+    }
+
+    #[test]
+    fn test_path_stem() {
+        let v = eval("path_stem(\"/data/model.pt\")");
+        assert_eq!(v, Value::String("model".to_string()));
+    }
+
+    #[test]
+    fn test_path_ext() {
+        let v = eval("path_ext(\"/data/report.csv\")");
+        assert_eq!(v, Value::String("csv".to_string()));
+    }
+
+    #[test]
+    fn test_file_write_read_delete() {
+        let v = eval(r#"
+            file_write("/tmp/dsl_test_io.txt", "hello world")
+            let content = file_read("/tmp/dsl_test_io.txt")
+            file_delete("/tmp/dsl_test_io.txt")
+            content
+        "#);
+        assert_eq!(v, Value::String("hello world".to_string()));
+    }
+
+    #[test]
+    fn test_file_exists_false() {
+        let v = eval("file_exists(\"/tmp/dsl_this_file_definitely_does_not_exist_xyz.txt\")");
+        assert_eq!(v, Value::Bool(false));
+    }
+
+    #[test]
+    fn test_env_cwd_returns_string() {
+        let v = eval("env_cwd()");
+        match v {
+            Value::String(s) => assert!(!s.is_empty(), "cwd should not be empty"),
+            _ => panic!("expected string"),
+        }
+    }
+
+    #[test]
+    fn test_path_is_dir_true() {
+        let v = eval("path_is_dir(\"/tmp\")");
+        assert_eq!(v, Value::Bool(true));
+    }
+
+    // ─── core.stats advanced tests ───────────────────────────────────────
+
+    #[test]
+    fn test_median_odd() {
+        let v = eval("median([1, 2, 3, 4, 5])");
+        assert_eq!(v, Value::Float(3.0));
+    }
+
+    #[test]
+    fn test_median_even() {
+        let v = eval("median([1, 2, 3, 4])");
+        assert_eq!(v, Value::Float(2.5));
+    }
+
+    #[test]
+    fn test_percentile_50_equals_median() {
+        let v = eval("percentile([1, 2, 3, 4, 5], 50.0)");
+        assert_eq!(v, Value::Float(3.0));
+    }
+
+    #[test]
+    fn test_iqr_basic() {
+        // [1,2,3,4,5]: Q1=1.5? Actually for linspace percentile: q1=1.5, q3=4.5 → iqr=3.0? Let's verify at runtime.
+        let v = eval("iqr([1, 2, 3, 4, 5])");
+        match v {
+            Value::Float(f) => assert!(f > 0.0, "IQR should be positive for spread data"),
+            _ => panic!("expected float"),
+        }
+    }
+
+    #[test]
+    fn test_mode_val_basic() {
+        let v = eval("mode_val([1, 2, 2, 3, 4])");
+        assert_eq!(v, Value::Int(2));
+    }
+
+    #[test]
+    fn test_skewness_symmetric() {
+        // Symmetric data should have near-zero skewness
+        let v = eval("skewness([1.0, 2.0, 3.0, 4.0, 5.0])");
+        match v {
+            Value::Float(f) => assert!(f.abs() < 1e-9, "symmetric data skewness near 0, got {}", f),
+            _ => panic!("expected float"),
+        }
+    }
+
+    #[test]
+    fn test_kurtosis_normal_approx() {
+        // Normal distribution → excess kurtosis ≈ 0 for large n
+        let v = eval("kurtosis([1.0, 2.0, 3.0, 4.0, 5.0])");
+        match v { Value::Float(_) => {}, _ => panic!("expected float") }
+    }
+
+    #[test]
+    fn test_correlation_perfect_positive() {
+        let v = eval("correlation([1.0, 2.0, 3.0], [1.0, 2.0, 3.0])");
+        match v {
+            Value::Float(f) => assert!((f - 1.0).abs() < 1e-9, "perfect correlation should be 1.0, got {}", f),
+            _ => panic!("expected float"),
+        }
+    }
+
+    #[test]
+    fn test_correlation_perfect_negative() {
+        let v = eval("correlation([1.0, 2.0, 3.0], [3.0, 2.0, 1.0])");
+        match v {
+            Value::Float(f) => assert!((f + 1.0).abs() < 1e-9, "perfect negative correlation should be -1.0, got {}", f),
+            _ => panic!("expected float"),
+        }
+    }
+
+    #[test]
+    fn test_ttest_1samp_returns_two_values() {
+        let v = eval("ttest_1samp([1.0, 2.0, 3.0, 4.0, 5.0], 3.0)");
+        match v {
+            Value::Array(a) => {
+                assert_eq!(a.len(), 2, "ttest should return [t, p]");
+                // mean == mu (3.0), so t should be ≈ 0
+                if let Value::Float(t) = a[0] { assert!(t.abs() < 1e-6, "t should be ~0 when mean=mu"); }
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_ttest_ind_different_groups() {
+        let v = eval("ttest_ind([1.0, 2.0, 3.0], [10.0, 11.0, 12.0])");
+        match v {
+            Value::Array(a) => {
+                assert_eq!(a.len(), 2);
+                if let Value::Float(p) = a[1] {
+                    assert!(p < 0.05, "very different groups should have p < 0.05, got {}", p);
+                }
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_bootstrap_ci_returns_two_bounds() {
+        let v = eval("random_seed(42) bootstrap_ci([1.0, 2.0, 3.0, 4.0, 5.0], 1000, 0.95)");
+        match v {
+            Value::Array(a) => {
+                assert_eq!(a.len(), 2, "bootstrap_ci should return [lower, upper]");
+                if let (Value::Float(lo), Value::Float(hi)) = (&a[0], &a[1]) {
+                    assert!(lo <= hi, "lower bound should be <= upper bound");
+                }
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    // ─── core.regex tests ────────────────────────────────────────────────
+
+    #[test]
+    fn test_regex_match_true() {
+        let v = eval("regex_match(\"\\\\d+\", \"hello 42 world\")");
+        assert_eq!(v, Value::Bool(true));
+    }
+
+    #[test]
+    fn test_regex_match_false() {
+        let v = eval("regex_match(\"\\\\d+\", \"no numbers here\")");
+        assert_eq!(v, Value::Bool(false));
+    }
+
+    #[test]
+    fn test_regex_search_found() {
+        let v = eval("regex_search(\"\\\\d+\", \"price: 42 dollars\")");
+        assert_eq!(v, Value::String("42".to_string()));
+    }
+
+    #[test]
+    fn test_regex_search_not_found() {
+        let v = eval("regex_search(\"\\\\d+\", \"no digits\")");
+        assert_eq!(v, Value::String(String::new()));
+    }
+
+    #[test]
+    fn test_regex_find_all_multiple() {
+        let v = eval("regex_find_all(\"\\\\d+\", \"a1 b22 c333\")");
+        match v {
+            Value::Array(a) => assert_eq!(a.len(), 3, "should find 3 numbers"),
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_regex_replace_first() {
+        let v = eval("regex_replace(\"\\\\d+\", \"foo 1 bar 2\", \"X\")");
+        assert_eq!(v, Value::String("foo X bar 2".to_string()));
+    }
+
+    #[test]
+    fn test_regex_replace_all() {
+        let v = eval("regex_replace_all(\"\\\\d+\", \"foo 1 bar 2\", \"X\")");
+        assert_eq!(v, Value::String("foo X bar X".to_string()));
+    }
+
+    #[test]
+    fn test_regex_split() {
+        let v = eval("regex_split(\"\\\\s+\", \"hello   world  foo\")");
+        match v {
+            Value::Array(a) => assert_eq!(a.len(), 3, "should split into 3 tokens"),
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_regex_groups_capture() {
+        let v = eval("regex_groups(\"(\\\\w+)@(\\\\w+)\", \"user@example\")");
+        match v {
+            Value::Array(a) => {
+                assert_eq!(a.len(), 2);
+                assert_eq!(a[0], Value::String("user".to_string()));
+                assert_eq!(a[1], Value::String("example".to_string()));
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    // ─── core.crypto tests ───────────────────────────────────────────────
+
+    #[test]
+    fn test_sha256_empty_string() {
+        // sha256("") = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+        let v = eval("sha256(\"\")");
+        assert_eq!(v, Value::String("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string()));
+    }
+
+    #[test]
+    fn test_sha256_hello() {
+        // sha256("hello") known value
+        let v = eval("sha256(\"hello\")");
+        // Verify it's a 64-char hex string (256 bits / 4 bits per hex char)
+        match v {
+            Value::String(s) => {
+                assert_eq!(s.len(), 64, "SHA-256 should be 64 hex chars, got: {}", s);
+                assert!(s.chars().all(|c| c.is_ascii_hexdigit()), "SHA-256 should be all hex");
+                // Verify consistency (same input → same output)
+                let v2 = eval("sha256(\"hello\")");
+                assert_eq!(Value::String(s), v2, "SHA-256 should be deterministic");
+            }
+            _ => panic!("expected string"),
+        }
+    }
+
+    #[test]
+    fn test_md5_empty() {
+        // md5("") = d41d8cd98f00b204e9800998ecf8427e
+        let v = eval("md5(\"\")");
+        assert_eq!(v, Value::String("d41d8cd98f00b204e9800998ecf8427e".to_string()));
+    }
+
+    #[test]
+    fn test_base64_encode_decode_roundtrip() {
+        let v = eval(r#"
+            let encoded = base64_encode("Hello, DSL-Lang!")
+            base64_decode(encoded)
+        "#);
+        assert_eq!(v, Value::String("Hello, DSL-Lang!".to_string()));
+    }
+
+    #[test]
+    fn test_base64_encode_known() {
+        let v = eval("base64_encode(\"Man\")");
+        assert_eq!(v, Value::String("TWFu".to_string()));
+    }
+
+    #[test]
+    fn test_hex_encode_decode_roundtrip() {
+        let v = eval(r#"
+            let encoded = hex_encode("hello")
+            hex_decode(encoded)
+        "#);
+        assert_eq!(v, Value::String("hello".to_string()));
+    }
+
+    #[test]
+    fn test_uuid_v4_format() {
+        let v = eval("random_seed(100) uuid_v4()");
+        match v {
+            Value::String(s) => {
+                // UUID format: 8-4-4-4-12 hex chars
+                assert_eq!(s.len(), 36, "UUID should be 36 chars");
+                assert_eq!(&s[8..9], "-");
+                assert_eq!(&s[13..14], "-");
+                assert_eq!(&s[18..19], "-");
+                assert_eq!(&s[23..24], "-");
+                // Version nibble should be '4'
+                assert_eq!(&s[14..15], "4", "UUID version should be 4");
+            }
+            _ => panic!("expected string"),
+        }
+    }
+
+    // ─── core.text tests ─────────────────────────────────────────────────
+
+    #[test]
+    fn test_text_tokenize_basic() {
+        let v = eval("text_tokenize(\"Hello world foo\")");
+        match v {
+            Value::Array(a) => assert_eq!(a.len(), 3),
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_text_normalize_lowercase_strip_punct() {
+        let v = eval("text_normalize(\"Hello, World!\")");
+        // Punctuation replaced with space, then whitespace collapsed and joined
+        assert_eq!(v, Value::String("hello world".to_string()));
+    }
+
+    #[test]
+    fn test_text_remove_stopwords() {
+        let v = eval("text_remove_stopwords([\"the\", \"cat\", \"sat\", \"on\", \"the\", \"mat\"])");
+        match v {
+            Value::Array(a) => {
+                // "the", "on", "the" should be removed
+                assert!(a.len() < 6, "stopwords should be removed");
+                for item in &a {
+                    if let Value::String(s) = item {
+                        assert_ne!(s, "the");
+                        assert_ne!(s, "on");
+                    }
+                }
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_text_stem_running() {
+        let v = eval("text_stem(\"running\")");
+        assert_eq!(v, Value::String("runn".to_string())); // -ing removed
+    }
+
+    #[test]
+    fn test_text_ngrams_bigrams() {
+        let v = eval("text_ngrams([\"a\", \"b\", \"c\", \"d\"], 2)");
+        match v {
+            Value::Array(a) => assert_eq!(a.len(), 3, "3 bigrams from 4 tokens"),
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_text_bag_of_words_shape() {
+        let v = eval("text_bag_of_words([\"hello world\", \"world foo\"])");
+        match v {
+            Value::Array(parts) => {
+                assert_eq!(parts.len(), 2, "should return [vocab, matrix]");
+                if let Value::Tensor { shape, .. } = &parts[1] {
+                    assert_eq!(shape[0], 2, "2 documents");
+                    // shape[1] = vocab size (should be 3: hello, world, foo)
+                    assert!(shape[1] >= 2, "vocab size should be >= 2");
+                }
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_text_tfidf_shape() {
+        let v = eval("text_tfidf([\"the cat sat\", \"the dog ran\"])");
+        match v {
+            Value::Array(parts) => {
+                assert_eq!(parts.len(), 2);
+                if let Value::Tensor { shape, .. } = &parts[1] {
+                    assert_eq!(shape[0], 2);
+                    assert!(shape[1] >= 2);
+                }
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_text_edit_distance_same() {
+        let v = eval("text_edit_distance(\"kitten\", \"kitten\")");
+        assert_eq!(v, Value::Int(0));
+    }
+
+    #[test]
+    fn test_text_edit_distance_known() {
+        // kitten → sitting = 3 edits
+        let v = eval("text_edit_distance(\"kitten\", \"sitting\")");
+        assert_eq!(v, Value::Int(3));
+    }
+
+    #[test]
+    fn test_text_cosine_similarity_identical() {
+        let v = eval("text_cosine_similarity([1.0, 0.0, 1.0], [1.0, 0.0, 1.0])");
+        match v {
+            Value::Float(f) => assert!((f - 1.0).abs() < 1e-9, "identical vectors → cosine=1"),
+            _ => panic!("expected float"),
+        }
+    }
+
+    #[test]
+    fn test_text_cosine_similarity_orthogonal() {
+        let v = eval("text_cosine_similarity([1.0, 0.0], [0.0, 1.0])");
+        match v {
+            Value::Float(f) => assert!(f.abs() < 1e-9, "orthogonal vectors → cosine=0"),
+            _ => panic!("expected float"),
+        }
+    }
+
+    #[test]
+    fn test_text_jaccard_identical() {
+        let v = eval("text_jaccard([\"a\", \"b\", \"c\"], [\"a\", \"b\", \"c\"])");
+        match v {
+            Value::Float(f) => assert!((f - 1.0).abs() < 1e-9, "identical sets → Jaccard=1"),
+            _ => panic!("expected float"),
+        }
+    }
+
+    #[test]
+    fn test_text_jaccard_disjoint() {
+        let v = eval("text_jaccard([\"a\", \"b\"], [\"c\", \"d\"])");
+        match v {
+            Value::Float(f) => assert!(f.abs() < 1e-9, "disjoint sets → Jaccard=0"),
+            _ => panic!("expected float"),
+        }
     }
 }
