@@ -4,6 +4,24 @@ This file records architectural and language design decisions with rationale. Ne
 
 ---
 
+## 2026-03-26: v1.4.0 Standard Library Packages — design choices
+
+**Decision:** Add four general-purpose standard library packages (`core.math`, `core.string`, `core.datetime`, `core.collections`) inspired by Python's most-used modules.
+
+**Key decisions:**
+
+1. **`core.math`** — Equivalent to Python's `math` module. All functions use `_f` suffix where they shadow common names (e.g. `abs_f`, `pow_f`) to avoid conflict with future user-defined variables. Constants (`pi`, `e_const`, `tau`, `inf_const`) are zero-argument functions rather than free bindings, consistent with the existing pattern (all builtins are `Value::Builtin`).
+
+2. **`core.string`** — All functions are prefixed `str_` to avoid shadowing common user identifiers like `split`, `join`, `find`. This is a deliberate DSL-Lang convention: stdlib functions that operate on a specific type carry that type's prefix.
+
+3. **`core.datetime`** — All functions are prefixed `dt_`. Datetime values are represented as Unix timestamps (integers) for maximum interoperability. No external crate required — calendar arithmetic uses the Howard Hinnant `civil_from_days` / `days_from_civil` public-domain algorithm (pure integer math, no leap-second awareness needed for DS workloads).
+
+4. **`core.collections`** — Equivalent to Python's `collections` + `itertools`. Dicts are represented as `Array` of `[key, value]` pairs (not a new `Value::Dict` variant) to avoid an interpreter refactor. This is a v1 pragmatic choice; a native dict type may be added in a future version.
+
+5. **Helper functions added to `codegen/mod.rs`:** `secs_to_ymd_hms()` and `parse_iso_datetime()` are free functions (not methods) using only `std::` — no new crate dependencies.
+
+---
+
 ## 2026-03-26: v1.2.0 Language Polish — design choices
 
 **Decision:** Add six high-value language quality-of-life features to close the gap with Python and modern systems languages.
