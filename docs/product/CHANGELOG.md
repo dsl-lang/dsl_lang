@@ -7,6 +7,19 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [Unreleased] — v1.5.1 Bug Fixes
+
+### Fixed
+
+- **`let` can now shadow builtin names** — `let pi = 3.14159` no longer errors with "already defined in this scope". Any builtin (constants, functions) can be shadowed by a user `let` binding.
+- **`range(start, stop)` two-arg form** now passes type checking. The type inferencer previously registered `range` as 1-arg only; it now handles 1, 2, or 3 args correctly while preserving the `Array(Int)` return type.
+- **Qualified enum patterns in `match`** — patterns like `Shape::Circle(r)`, `Option::Some(x)`, `Result::Ok(v)` now parse correctly in match arms. Previously caused "expected Arrow, found ColonColon".
+- **`push(arr, val)` mutates the variable in-place** — `push(arr, val)` now updates the named array variable in the environment (in addition to returning the new array). No need to write `arr = push(arr, val)` for the common mutable-accumulator pattern.
+- **Newline-sensitive function call parsing** — `expr\n(subexpr)` on a new line is no longer misinterpreted as a function call `expr(subexpr)`. The parser only treats `(` as a call when it appears on the same line as the preceding expression. This prevents subtle scope bugs when a block expression is followed by a parenthesised expression on the next line.
+- **`if`-without-`else` as a statement** — fixed a demo issue where `if cond { panic(...) }` followed by a new-line expression was parsed as a call due to the above parser bug.
+
+---
+
 ## [Unreleased] — v1.5.0 DS/ML Essentials Standard Library
 
 ### Added

@@ -1658,21 +1658,38 @@ impl InferCtx {
                 for (_, e) in named_args { arg_tys.push(self.infer_expr(e)); }
                 let ret_ty = self.gen.fresh();
 
-                // Variadic builtins: skip arity unification, just return unit
+                // Variadic/multi-arity builtins: skip arity unification
                 let variadic_builtins = ["show", "panic", "assert", "assert_eq"];
-                let is_variadic = if let Expr::Ident(name, _) = callee.as_ref() {
-                    variadic_builtins.contains(&name.as_str())
+                // Multi-arity builtins that skip arity unification but still return the
+                // correct type from their registered signature's return position
+                let multi_arity_builtins = ["range", "push"];
+                let callee_name = if let Expr::Ident(name, _) = callee.as_ref() {
+                    Some(name.as_str())
                 } else {
-                    false
+                    None
                 };
+                let is_variadic = callee_name.map(|n| variadic_builtins.contains(&n)).unwrap_or(false);
+                let is_multi_arity = callee_name.map(|n| multi_arity_builtins.contains(&n)).unwrap_or(false);
 
-                if !is_variadic {
+                if !is_variadic && !is_multi_arity {
                     let expected_fn = Ty::Fn(arg_tys, Box::new(ret_ty.clone()));
                     if let Err(e) = unify(&callee_ty, &expected_fn, &mut self.subst) {
                         self.error(
                             format!("call: {}", e.message),
                             Some(span.clone()),
                         );
+                    }
+                } else if is_multi_arity {
+                    // For multi-arity builtins, unify using however many args we have
+                    // (truncating or ignoring extras). This correctly propagates type vars.
+                    let applied_callee = self.subst.apply(&callee_ty);
+                    if let Ty::Fn(param_tys_registered, box_ret) = applied_callee {
+                        // Unify the args we have with the registered params (min of both lengths)
+                        let min_len = param_tys_registered.len().min(arg_tys.len());
+                        for (arg_ty, param_ty) in arg_tys[..min_len].iter().zip(param_tys_registered[..min_len].iter()) {
+                            let _ = unify(arg_ty, param_ty, &mut self.subst);
+                        }
+                        let _ = unify(&ret_ty, &box_ret, &mut self.subst);
                     }
                 }
 

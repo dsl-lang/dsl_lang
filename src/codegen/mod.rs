@@ -1286,6 +1286,26 @@ impl Interpreter {
             }
 
             Expr::Call { callee, args, named_args, .. } => {
+                // Special case: push(var, val) — mutate variable in-place for ergonomics
+                // push(arr, val) still returns the new array AND updates arr if it's a named var
+                if named_args.is_empty() {
+                    if let Expr::Ident(fname, _) = callee.as_ref() {
+                        if fname == "push" && args.len() == 2 {
+                            if let Expr::Ident(arr_name, _) = &args[0] {
+                                let arr_name = arr_name.clone();
+                                let arr_val = self.eval_expr(&args[0])?;
+                                let elem_val = self.eval_expr(&args[1])?;
+                                let result = self.call_function(
+                                    env_get(&self.env, "push").unwrap(),
+                                    vec![arr_val, elem_val],
+                                )?;
+                                // Update the variable in-place
+                                env_update(&mut self.env, &arr_name, result.clone());
+                                return Ok(result);
+                            }
+                        }
+                    }
+                }
                 let func = self.eval_expr(callee)?;
                 if !named_args.is_empty() {
                     // Mixed or pure named-argument call.

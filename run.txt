@@ -1,0 +1,37 @@
+How to run DSL-Lang demos
+=========================
+
+── macOS / Linux (bash/zsh) ──────────────────────────────────────────────────
+
+# Build once
+cargo build --release
+
+# Run a single file
+./target/release/dsl-lang demo/01_hello_world.dsl
+
+# Run all demos in order
+for f in demo/*.dsl; do
+    echo "\n=== $(basename $f) ==="
+    ./target/release/dsl-lang "$f"
+done
+
+# If dsl-lang is on your PATH (installed via Homebrew / curl|sh installer):
+dsl-lang demo/07_ml_linear_regression.dsl
+
+
+── Windows (PowerShell) ──────────────────────────────────────────────────────
+
+# Build once
+cargo build --release
+
+# Run a single file
+.\target\release\dsl-lang.exe demo\01_hello_world.dsl
+
+# Run all demos in order
+foreach ($f in Get-ChildItem demo\*.dsl | Sort-Object Name) {
+    Write-Host "`n=== $($f.Name) ===" -ForegroundColor Cyan
+    .\target\release\dsl-lang.exe $f.FullName
+}
+
+# If dsl-lang is on your PATH (installed via Winget / Chocolatey installer):
+dsl-lang demo\07_ml_linear_regression.dsl
