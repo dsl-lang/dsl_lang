@@ -888,6 +888,22 @@ fn core_module_exports(module: &str) -> Option<&'static [&'static str]> {
             "text_ngrams", "text_bag_of_words", "text_tfidf",
             "text_edit_distance", "text_cosine_similarity", "text_jaccard",
         ]),
+        "core.interp" => Some(&[
+            "interp_linear", "interp_linear_arr", "interp_nearest", "interp_cubic",
+            "interp_cubic_arr", "interp_bilinear", "interp_extrapolate", "interp_resample",
+            "interp_grid_1d", "interp_clamp", "interp_lerp", "interp_smoothstep",
+        ]),
+        "core.sparse" => Some(&[
+            "sparse_new", "sparse_set", "sparse_get", "sparse_to_dense", "sparse_from_dense",
+            "sparse_add", "sparse_scale", "sparse_nnz", "sparse_rows", "sparse_cols",
+            "sparse_row_slice", "sparse_col_slice", "sparse_transpose", "sparse_matmul_dense",
+        ]),
+        "core.color" => Some(&[
+            "color_rgb_to_hsv", "color_hsv_to_rgb", "color_rgb_to_gray", "color_rgb_to_lab",
+            "color_lab_to_rgb", "color_normalize", "color_denormalize", "color_invert",
+            "color_brightness", "color_contrast", "color_grayscale_tensor",
+            "color_hex_to_rgb", "color_rgb_to_hex", "color_blend",
+        ]),
         _ => None,
     }
 }
@@ -1006,7 +1022,20 @@ impl Interpreter {
             "graph_bfs", "graph_dfs",
             "graph_shortest_path", "graph_topo_sort",
             "graph_connected_components", "graph_page_rank",
-            "graph_has_node", "graph_has_edge", "graph_node_count", "graph_edge_count"] {
+            "graph_has_node", "graph_has_edge", "graph_node_count", "graph_edge_count",
+            // core.interp (v1.7.0)
+            "interp_linear", "interp_linear_arr", "interp_nearest", "interp_cubic",
+            "interp_cubic_arr", "interp_bilinear", "interp_extrapolate", "interp_resample",
+            "interp_grid_1d", "interp_clamp", "interp_lerp", "interp_smoothstep",
+            // core.sparse (v1.7.0)
+            "sparse_new", "sparse_set", "sparse_get", "sparse_to_dense", "sparse_from_dense",
+            "sparse_add", "sparse_scale", "sparse_nnz", "sparse_rows", "sparse_cols",
+            "sparse_row_slice", "sparse_col_slice", "sparse_transpose", "sparse_matmul_dense",
+            // core.color (v1.7.0)
+            "color_rgb_to_hsv", "color_hsv_to_rgb", "color_rgb_to_gray", "color_rgb_to_lab",
+            "color_lab_to_rgb", "color_normalize", "color_denormalize", "color_invert",
+            "color_brightness", "color_contrast", "color_grayscale_tensor",
+            "color_hex_to_rgb", "color_rgb_to_hex", "color_blend"] {
             env_set(&mut self.env, name.to_string(), Value::Builtin(name.to_string()));
         }
 
@@ -5949,6 +5978,440 @@ impl Interpreter {
                 Ok(Value::Array(result))
             }
 
+            // ─── core.interp (v1.7.0) ────────────────────────────────────────
+
+            "interp_lerp" => {
+                if args.len() != 3 { return Err(self.err(format!("interp_lerp() takes 3 arguments, got {}", args.len()))); }
+                let a = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("interp_lerp(): expected numbers".into())) };
+                let b = match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("interp_lerp(): expected numbers".into())) };
+                let t = match &args[2] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("interp_lerp(): expected numbers".into())) };
+                Ok(Value::Float(a + t * (b - a)))
+            }
+
+            "interp_clamp" => {
+                if args.len() != 3 { return Err(self.err(format!("interp_clamp() takes 3 arguments, got {}", args.len()))); }
+                let x  = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("interp_clamp(): expected numbers".into())) };
+                let lo = match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("interp_clamp(): expected numbers".into())) };
+                let hi = match &args[2] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("interp_clamp(): expected numbers".into())) };
+                Ok(Value::Float(x.max(lo).min(hi)))
+            }
+
+            "interp_smoothstep" => {
+                if args.len() != 3 { return Err(self.err(format!("interp_smoothstep() takes 3 arguments, got {}", args.len()))); }
+                let e0 = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("interp_smoothstep(): expected numbers".into())) };
+                let e1 = match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("interp_smoothstep(): expected numbers".into())) };
+                let x  = match &args[2] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("interp_smoothstep(): expected numbers".into())) };
+                if x <= e0 { return Ok(Value::Float(0.0)); }
+                if x >= e1 { return Ok(Value::Float(1.0)); }
+                let t = (x - e0) / (e1 - e0);
+                Ok(Value::Float(t * t * (3.0 - 2.0 * t)))
+            }
+
+            "interp_linear" => {
+                if args.len() != 3 { return Err(self.err(format!("interp_linear() takes 3 arguments (xs, ys, x), got {}", args.len()))); }
+                let xs = extract_float_array(&args[0]).map_err(|e| self.err(format!("interp_linear(): xs: {}", e)))?;
+                let ys = extract_float_array(&args[1]).map_err(|e| self.err(format!("interp_linear(): ys: {}", e)))?;
+                let x  = match &args[2] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("interp_linear(): x must be a number".into())) };
+                if xs.len() != ys.len() || xs.is_empty() { return Err(self.err("interp_linear(): xs and ys must be non-empty and same length".into())); }
+                Ok(Value::Float(interp_linear_impl(&xs, &ys, x)))
+            }
+
+            "interp_linear_arr" => {
+                if args.len() != 3 { return Err(self.err(format!("interp_linear_arr() takes 3 arguments, got {}", args.len()))); }
+                let xs = extract_float_array(&args[0]).map_err(|e| self.err(format!("interp_linear_arr(): xs: {}", e)))?;
+                let ys = extract_float_array(&args[1]).map_err(|e| self.err(format!("interp_linear_arr(): ys: {}", e)))?;
+                let xq = extract_float_array(&args[2]).map_err(|e| self.err(format!("interp_linear_arr(): xq: {}", e)))?;
+                if xs.len() != ys.len() || xs.is_empty() { return Err(self.err("interp_linear_arr(): xs and ys must be non-empty and same length".into())); }
+                let out: Vec<f64> = xq.iter().map(|&xi| interp_linear_impl(&xs, &ys, xi)).collect();
+                let n = out.len();
+                Ok(Value::Tensor { shape: vec![n], data: out })
+            }
+
+            "interp_nearest" => {
+                if args.len() != 3 { return Err(self.err(format!("interp_nearest() takes 3 arguments, got {}", args.len()))); }
+                let xs = extract_float_array(&args[0]).map_err(|e| self.err(format!("interp_nearest(): xs: {}", e)))?;
+                let ys = extract_float_array(&args[1]).map_err(|e| self.err(format!("interp_nearest(): ys: {}", e)))?;
+                let x  = match &args[2] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("interp_nearest(): x must be a number".into())) };
+                if xs.len() != ys.len() || xs.is_empty() { return Err(self.err("interp_nearest(): xs and ys must be non-empty and same length".into())); }
+                let idx = xs.iter().enumerate()
+                    .min_by(|(_, a), (_, b)| ((*a - x).abs()).partial_cmp(&((*b - x).abs())).unwrap())
+                    .map(|(i, _)| i).unwrap_or(0);
+                Ok(Value::Float(ys[idx]))
+            }
+
+            "interp_extrapolate" => {
+                if args.len() != 3 { return Err(self.err(format!("interp_extrapolate() takes 3 arguments, got {}", args.len()))); }
+                let xs = extract_float_array(&args[0]).map_err(|e| self.err(format!("interp_extrapolate(): {}", e)))?;
+                let ys = extract_float_array(&args[1]).map_err(|e| self.err(format!("interp_extrapolate(): {}", e)))?;
+                let x  = match &args[2] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("interp_extrapolate(): x must be a number".into())) };
+                if xs.len() < 2 { return Err(self.err("interp_extrapolate(): need at least 2 points".into())); }
+                let n = xs.len();
+                let (x0, x1, y0, y1) = if x <= xs[0] {
+                    (xs[0], xs[1], ys[0], ys[1])
+                } else {
+                    (xs[n-2], xs[n-1], ys[n-2], ys[n-1])
+                };
+                let slope = if (x1 - x0).abs() < 1e-15 { 0.0 } else { (y1 - y0) / (x1 - x0) };
+                Ok(Value::Float(y0 + slope * (x - x0)))
+            }
+
+            "interp_cubic" => {
+                if args.len() != 3 { return Err(self.err(format!("interp_cubic() takes 3 arguments (xs, ys, x), got {}", args.len()))); }
+                let xs = extract_float_array(&args[0]).map_err(|e| self.err(format!("interp_cubic(): xs: {}", e)))?;
+                let ys = extract_float_array(&args[1]).map_err(|e| self.err(format!("interp_cubic(): ys: {}", e)))?;
+                let x  = match &args[2] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("interp_cubic(): x must be a number".into())) };
+                if xs.len() < 2 { return Err(self.err("interp_cubic(): need at least 2 points".into())); }
+                Ok(Value::Float(natural_cubic_spline_eval(&xs, &ys, x)))
+            }
+
+            "interp_cubic_arr" => {
+                if args.len() != 3 { return Err(self.err(format!("interp_cubic_arr() takes 3 arguments, got {}", args.len()))); }
+                let xs = extract_float_array(&args[0]).map_err(|e| self.err(format!("interp_cubic_arr(): xs: {}", e)))?;
+                let ys = extract_float_array(&args[1]).map_err(|e| self.err(format!("interp_cubic_arr(): ys: {}", e)))?;
+                let xq = extract_float_array(&args[2]).map_err(|e| self.err(format!("interp_cubic_arr(): xq: {}", e)))?;
+                if xs.len() < 2 { return Err(self.err("interp_cubic_arr(): need at least 2 points".into())); }
+                let out: Vec<f64> = xq.iter().map(|&xi| natural_cubic_spline_eval(&xs, &ys, xi)).collect();
+                let n = out.len();
+                Ok(Value::Tensor { shape: vec![n], data: out })
+            }
+
+            "interp_bilinear" => {
+                if args.len() != 10 { return Err(self.err(format!("interp_bilinear() takes 10 arguments, got {}", args.len()))); }
+                let vals: Vec<f64> = args.iter().enumerate().map(|(i, a)| match a {
+                    Value::Float(f) => Ok(*f),
+                    Value::Int(iv) => Ok(*iv as f64),
+                    _ => Err(self.err(format!("interp_bilinear(): arg {} must be a number", i))),
+                }).collect::<Result<Vec<_>, _>>()?;
+                let (x0, x1, y0, y1) = (vals[0], vals[1], vals[2], vals[3]);
+                let (q00, q01, q10, q11) = (vals[4], vals[5], vals[6], vals[7]);
+                let (x, y) = (vals[8], vals[9]);
+                let dx = if (x1 - x0).abs() < 1e-15 { 0.0 } else { (x - x0) / (x1 - x0) };
+                let dy = if (y1 - y0).abs() < 1e-15 { 0.0 } else { (y - y0) / (y1 - y0) };
+                let r0 = q00 * (1.0 - dx) + q10 * dx;
+                let r1 = q01 * (1.0 - dx) + q11 * dx;
+                Ok(Value::Float(r0 * (1.0 - dy) + r1 * dy))
+            }
+
+            "interp_resample" => {
+                if args.len() != 2 { return Err(self.err(format!("interp_resample() takes 2 arguments (signal, factor), got {}", args.len()))); }
+                let data = extract_float_array(&args[0]).map_err(|e| self.err(format!("interp_resample(): {}", e)))?;
+                let factor = match &args[1] {
+                    Value::Int(i) => *i as usize,
+                    Value::Float(f) => *f as usize,
+                    _ => return Err(self.err("interp_resample(): factor must be int".into())),
+                };
+                if factor == 0 { return Err(self.err("interp_resample(): factor must be >= 1".into())); }
+                if data.is_empty() { return Ok(Value::Tensor { shape: vec![0], data: vec![] }); }
+                let n = data.len();
+                let xs: Vec<f64> = (0..n).map(|i| i as f64).collect();
+                let out_n = (n - 1) * factor + 1;
+                let out: Vec<f64> = (0..out_n).map(|i| {
+                    let xi = i as f64 / factor as f64;
+                    interp_linear_impl(&xs, &data, xi)
+                }).collect();
+                Ok(Value::Tensor { shape: vec![out_n], data: out })
+            }
+
+            "interp_grid_1d" => {
+                if args.len() != 3 { return Err(self.err(format!("interp_grid_1d() takes 3 arguments (start, stop, n), got {}", args.len()))); }
+                let start = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("interp_grid_1d(): start must be a number".into())) };
+                let stop  = match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("interp_grid_1d(): stop must be a number".into())) };
+                let n = match &args[2] { Value::Int(i) => *i as usize, _ => return Err(self.err("interp_grid_1d(): n must be int".into())) };
+                if n == 0 { return Ok(Value::Array(vec![])); }
+                if n == 1 { return Ok(Value::Array(vec![Value::Float(start)])); }
+                let out = (0..n).map(|i| Value::Float(start + (stop - start) * i as f64 / (n - 1) as f64)).collect();
+                Ok(Value::Array(out))
+            }
+
+            // ─── core.sparse (v1.7.0) ─────────────────────────────────────────
+
+            "sparse_new" => {
+                if args.len() != 2 { return Err(self.err(format!("sparse_new() takes 2 arguments (rows, cols), got {}", args.len()))); }
+                let rows = match &args[0] { Value::Int(i) => *i, _ => return Err(self.err("sparse_new(): rows must be int".into())) };
+                let cols = match &args[1] { Value::Int(i) => *i, _ => return Err(self.err("sparse_new(): cols must be int".into())) };
+                Ok(sparse_pack(rows, cols, vec![]))
+            }
+
+            "sparse_set" => {
+                if args.len() != 4 { return Err(self.err(format!("sparse_set() takes 4 arguments (sp, row, col, val), got {}", args.len()))); }
+                let (rows, cols, mut entries) = sparse_extract(&args[0]).map_err(|e| self.err(e))?;
+                let row = match &args[1] { Value::Int(i) => *i, _ => return Err(self.err("sparse_set(): row must be int".into())) };
+                let col = match &args[2] { Value::Int(i) => *i, _ => return Err(self.err("sparse_set(): col must be int".into())) };
+                let val = match &args[3] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("sparse_set(): val must be a number".into())) };
+                if row < 0 || row >= rows || col < 0 || col >= cols {
+                    return Err(self.err(format!("sparse_set(): index ({},{}) out of bounds for {}x{} matrix", row, col, rows, cols)));
+                }
+                entries.retain(|e| !(e.0 == row && e.1 == col));
+                if val != 0.0 { entries.push((row, col, val)); }
+                Ok(sparse_pack(rows, cols, entries))
+            }
+
+            "sparse_get" => {
+                if args.len() != 3 { return Err(self.err(format!("sparse_get() takes 3 arguments (sp, row, col), got {}", args.len()))); }
+                let (_, _, entries) = sparse_extract(&args[0]).map_err(|e| self.err(e))?;
+                let row = match &args[1] { Value::Int(i) => *i, _ => return Err(self.err("sparse_get(): row must be int".into())) };
+                let col = match &args[2] { Value::Int(i) => *i, _ => return Err(self.err("sparse_get(): col must be int".into())) };
+                let val = entries.iter().find(|e| e.0 == row && e.1 == col).map(|e| e.2).unwrap_or(0.0);
+                Ok(Value::Float(val))
+            }
+
+            "sparse_nnz" => {
+                if args.len() != 1 { return Err(self.err(format!("sparse_nnz() takes 1 argument, got {}", args.len()))); }
+                let (_, _, entries) = sparse_extract(&args[0]).map_err(|e| self.err(e))?;
+                Ok(Value::Int(entries.len() as i64))
+            }
+
+            "sparse_rows" => {
+                if args.len() != 1 { return Err(self.err(format!("sparse_rows() takes 1 argument, got {}", args.len()))); }
+                let (rows, _, _) = sparse_extract(&args[0]).map_err(|e| self.err(e))?;
+                Ok(Value::Int(rows))
+            }
+
+            "sparse_cols" => {
+                if args.len() != 1 { return Err(self.err(format!("sparse_cols() takes 1 argument, got {}", args.len()))); }
+                let (_, cols, _) = sparse_extract(&args[0]).map_err(|e| self.err(e))?;
+                Ok(Value::Int(cols))
+            }
+
+            "sparse_to_dense" => {
+                if args.len() != 1 { return Err(self.err(format!("sparse_to_dense() takes 1 argument, got {}", args.len()))); }
+                let (rows, cols, entries) = sparse_extract(&args[0]).map_err(|e| self.err(e))?;
+                let mut data = vec![0.0f64; (rows * cols) as usize];
+                for (r, c, v) in entries { data[(r * cols + c) as usize] = v; }
+                Ok(Value::Tensor { shape: vec![rows as usize, cols as usize], data })
+            }
+
+            "sparse_from_dense" => {
+                if args.len() != 1 { return Err(self.err(format!("sparse_from_dense() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::Tensor { shape, data } if shape.len() == 2 => {
+                        let rows = shape[0] as i64;
+                        let cols = shape[1] as i64;
+                        let entries: Vec<(i64,i64,f64)> = data.iter().enumerate()
+                            .filter(|(_, &v)| v != 0.0)
+                            .map(|(i, &v)| ((i as i64) / cols, (i as i64) % cols, v))
+                            .collect();
+                        Ok(sparse_pack(rows, cols, entries))
+                    }
+                    _ => Err(self.err("sparse_from_dense(): expected 2D tensor".into())),
+                }
+            }
+
+            "sparse_add" => {
+                if args.len() != 2 { return Err(self.err(format!("sparse_add() takes 2 arguments, got {}", args.len()))); }
+                let (rows_a, cols_a, mut ea) = sparse_extract(&args[0]).map_err(|e| self.err(e))?;
+                let (rows_b, cols_b, eb)     = sparse_extract(&args[1]).map_err(|e| self.err(e))?;
+                if rows_a != rows_b || cols_a != cols_b {
+                    return Err(self.err("sparse_add(): matrices must have same dimensions".into()));
+                }
+                for (r, c, v) in eb {
+                    if let Some(e) = ea.iter_mut().find(|e| e.0 == r && e.1 == c) {
+                        e.2 += v;
+                    } else {
+                        ea.push((r, c, v));
+                    }
+                }
+                ea.retain(|e| e.2 != 0.0);
+                Ok(sparse_pack(rows_a, cols_a, ea))
+            }
+
+            "sparse_scale" => {
+                if args.len() != 2 { return Err(self.err(format!("sparse_scale() takes 2 arguments, got {}", args.len()))); }
+                let (rows, cols, mut entries) = sparse_extract(&args[0]).map_err(|e| self.err(e))?;
+                let scalar = match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("sparse_scale(): scalar must be a number".into())) };
+                for e in entries.iter_mut() { e.2 *= scalar; }
+                entries.retain(|e| e.2 != 0.0);
+                Ok(sparse_pack(rows, cols, entries))
+            }
+
+            "sparse_transpose" => {
+                if args.len() != 1 { return Err(self.err(format!("sparse_transpose() takes 1 argument, got {}", args.len()))); }
+                let (rows, cols, entries) = sparse_extract(&args[0]).map_err(|e| self.err(e))?;
+                let transposed: Vec<(i64,i64,f64)> = entries.into_iter().map(|(r,c,v)| (c,r,v)).collect();
+                Ok(sparse_pack(cols, rows, transposed))
+            }
+
+            "sparse_row_slice" => {
+                if args.len() != 2 { return Err(self.err(format!("sparse_row_slice() takes 2 arguments, got {}", args.len()))); }
+                let (_, cols, entries) = sparse_extract(&args[0]).map_err(|e| self.err(e))?;
+                let row = match &args[1] { Value::Int(i) => *i, _ => return Err(self.err("sparse_row_slice(): row must be int".into())) };
+                let mut out = vec![0.0f64; cols as usize];
+                for (r, c, v) in entries { if r == row { out[c as usize] = v; } }
+                Ok(Value::Array(out.into_iter().map(Value::Float).collect()))
+            }
+
+            "sparse_col_slice" => {
+                if args.len() != 2 { return Err(self.err(format!("sparse_col_slice() takes 2 arguments, got {}", args.len()))); }
+                let (rows, _, entries) = sparse_extract(&args[0]).map_err(|e| self.err(e))?;
+                let col = match &args[1] { Value::Int(i) => *i, _ => return Err(self.err("sparse_col_slice(): col must be int".into())) };
+                let mut out = vec![0.0f64; rows as usize];
+                for (r, c, v) in entries { if c == col { out[r as usize] = v; } }
+                Ok(Value::Array(out.into_iter().map(Value::Float).collect()))
+            }
+
+            "sparse_matmul_dense" => {
+                if args.len() != 2 { return Err(self.err(format!("sparse_matmul_dense() takes 2 arguments (sp, vec), got {}", args.len()))); }
+                let (rows, cols, entries) = sparse_extract(&args[0]).map_err(|e| self.err(e))?;
+                let vec_data = extract_float_array(&args[1]).map_err(|e| self.err(format!("sparse_matmul_dense(): {}", e)))?;
+                if vec_data.len() != cols as usize {
+                    return Err(self.err(format!("sparse_matmul_dense(): vector length {} != matrix cols {}", vec_data.len(), cols)));
+                }
+                let mut out = vec![0.0f64; rows as usize];
+                for (r, c, v) in entries { out[r as usize] += v * vec_data[c as usize]; }
+                Ok(Value::Tensor { shape: vec![rows as usize], data: out })
+            }
+
+            // ─── core.color (v1.7.0) ──────────────────────────────────────────
+
+            "color_rgb_to_hsv" => {
+                if args.len() != 3 { return Err(self.err(format!("color_rgb_to_hsv() takes 3 arguments (r, g, b), got {}", args.len()))); }
+                let r = (match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_rgb_to_hsv(): expected numbers".into())) } / 255.0).max(0.0).min(1.0);
+                let g = (match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_rgb_to_hsv(): expected numbers".into())) } / 255.0).max(0.0).min(1.0);
+                let b = (match &args[2] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_rgb_to_hsv(): expected numbers".into())) } / 255.0).max(0.0).min(1.0);
+                let (h, s, v) = rgb_to_hsv(r, g, b);
+                Ok(Value::Array(vec![Value::Float(h), Value::Float(s), Value::Float(v)]))
+            }
+
+            "color_hsv_to_rgb" => {
+                if args.len() != 3 { return Err(self.err(format!("color_hsv_to_rgb() takes 3 arguments (h, s, v), got {}", args.len()))); }
+                let h = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_hsv_to_rgb(): expected numbers".into())) };
+                let s = match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_hsv_to_rgb(): expected numbers".into())) };
+                let v = match &args[2] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_hsv_to_rgb(): expected numbers".into())) };
+                let (r, g, b) = hsv_to_rgb(h, s, v);
+                Ok(Value::Array(vec![Value::Float(r * 255.0), Value::Float(g * 255.0), Value::Float(b * 255.0)]))
+            }
+
+            "color_rgb_to_gray" => {
+                if args.len() != 3 { return Err(self.err(format!("color_rgb_to_gray() takes 3 arguments, got {}", args.len()))); }
+                let r = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_rgb_to_gray(): expected numbers".into())) };
+                let g = match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_rgb_to_gray(): expected numbers".into())) };
+                let b = match &args[2] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_rgb_to_gray(): expected numbers".into())) };
+                Ok(Value::Float(0.299 * r + 0.587 * g + 0.114 * b))
+            }
+
+            "color_rgb_to_lab" => {
+                if args.len() != 3 { return Err(self.err(format!("color_rgb_to_lab() takes 3 arguments, got {}", args.len()))); }
+                let r = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_rgb_to_lab(): expected numbers".into())) };
+                let g = match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_rgb_to_lab(): expected numbers".into())) };
+                let b = match &args[2] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_rgb_to_lab(): expected numbers".into())) };
+                let (l, a, bb) = rgb_to_lab(r, g, b);
+                Ok(Value::Array(vec![Value::Float(l), Value::Float(a), Value::Float(bb)]))
+            }
+
+            "color_lab_to_rgb" => {
+                if args.len() != 3 { return Err(self.err(format!("color_lab_to_rgb() takes 3 arguments, got {}", args.len()))); }
+                let l = match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_lab_to_rgb(): expected numbers".into())) };
+                let a = match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_lab_to_rgb(): expected numbers".into())) };
+                let b = match &args[2] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_lab_to_rgb(): expected numbers".into())) };
+                let (r, g, bb) = lab_to_rgb(l, a, b);
+                Ok(Value::Array(vec![Value::Float(r), Value::Float(g), Value::Float(bb)]))
+            }
+
+            "color_hex_to_rgb" => {
+                if args.len() != 1 { return Err(self.err(format!("color_hex_to_rgb() takes 1 argument, got {}", args.len()))); }
+                let hex = match &args[0] { Value::String(s) => s.clone(), _ => return Err(self.err("color_hex_to_rgb(): expected string".into())) };
+                let hex = hex.trim_start_matches('#');
+                if hex.len() != 6 { return Err(self.err("color_hex_to_rgb(): expected 6-digit hex color".into())); }
+                let r = u8::from_str_radix(&hex[0..2], 16).map_err(|_| self.err("color_hex_to_rgb(): invalid hex".into()))? as f64;
+                let g = u8::from_str_radix(&hex[2..4], 16).map_err(|_| self.err("color_hex_to_rgb(): invalid hex".into()))? as f64;
+                let b = u8::from_str_radix(&hex[4..6], 16).map_err(|_| self.err("color_hex_to_rgb(): invalid hex".into()))? as f64;
+                Ok(Value::Array(vec![Value::Float(r), Value::Float(g), Value::Float(b)]))
+            }
+
+            "color_rgb_to_hex" => {
+                if args.len() != 3 { return Err(self.err(format!("color_rgb_to_hex() takes 3 arguments, got {}", args.len()))); }
+                let r = (match &args[0] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_rgb_to_hex(): expected numbers".into())) }) as u8;
+                let g = (match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_rgb_to_hex(): expected numbers".into())) }) as u8;
+                let b = (match &args[2] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_rgb_to_hex(): expected numbers".into())) }) as u8;
+                Ok(Value::String(format!("#{:02X}{:02X}{:02X}", r, g, b)))
+            }
+
+            "color_normalize" => {
+                if args.len() != 1 { return Err(self.err(format!("color_normalize() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        let out: Vec<f64> = data.iter().map(|&v| (v / 255.0).max(0.0).min(1.0)).collect();
+                        Ok(Value::Tensor { shape: shape.clone(), data: out })
+                    }
+                    _ => Err(self.err("color_normalize(): expected tensor".into())),
+                }
+            }
+
+            "color_denormalize" => {
+                if args.len() != 1 { return Err(self.err(format!("color_denormalize() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        let out: Vec<f64> = data.iter().map(|&v| (v * 255.0).max(0.0).min(255.0)).collect();
+                        Ok(Value::Tensor { shape: shape.clone(), data: out })
+                    }
+                    _ => Err(self.err("color_denormalize(): expected tensor".into())),
+                }
+            }
+
+            "color_invert" => {
+                if args.len() != 1 { return Err(self.err(format!("color_invert() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        let out: Vec<f64> = data.iter().map(|&v| 1.0 - v).collect();
+                        Ok(Value::Tensor { shape: shape.clone(), data: out })
+                    }
+                    _ => Err(self.err("color_invert(): expected tensor".into())),
+                }
+            }
+
+            "color_brightness" => {
+                if args.len() != 2 { return Err(self.err(format!("color_brightness() takes 2 arguments, got {}", args.len()))); }
+                let factor = match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_brightness(): factor must be a number".into())) };
+                match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        let out: Vec<f64> = data.iter().map(|&v| (v * factor).max(0.0).min(1.0)).collect();
+                        Ok(Value::Tensor { shape: shape.clone(), data: out })
+                    }
+                    _ => Err(self.err("color_brightness(): expected tensor".into())),
+                }
+            }
+
+            "color_contrast" => {
+                if args.len() != 2 { return Err(self.err(format!("color_contrast() takes 2 arguments, got {}", args.len()))); }
+                let factor = match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_contrast(): factor must be a number".into())) };
+                match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        let out: Vec<f64> = data.iter().map(|&v| ((v - 0.5) * factor + 0.5).max(0.0).min(1.0)).collect();
+                        Ok(Value::Tensor { shape: shape.clone(), data: out })
+                    }
+                    _ => Err(self.err("color_contrast(): expected tensor".into())),
+                }
+            }
+
+            "color_grayscale_tensor" => {
+                if args.len() != 1 { return Err(self.err(format!("color_grayscale_tensor() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::Tensor { shape, data } if shape.last() == Some(&3) => {
+                        let n_pixels = data.len() / 3;
+                        let out: Vec<f64> = (0..n_pixels).map(|i| {
+                            0.299 * data[i*3] + 0.587 * data[i*3+1] + 0.114 * data[i*3+2]
+                        }).collect();
+                        let mut new_shape = shape.clone();
+                        new_shape.pop();
+                        Ok(Value::Tensor { shape: new_shape, data: out })
+                    }
+                    _ => Err(self.err("color_grayscale_tensor(): expected tensor with last dim = 3 (RGB channels)".into())),
+                }
+            }
+
+            "color_blend" => {
+                if args.len() != 3 { return Err(self.err(format!("color_blend() takes 3 arguments (a, b, alpha), got {}", args.len()))); }
+                let alpha = match &args[2] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("color_blend(): alpha must be a number".into())) };
+                match (&args[0].clone(), &args[1].clone()) {
+                    (Value::Tensor { shape: sa, data: da }, Value::Tensor { shape: sb, data: db }) => {
+                        if sa != sb { return Err(self.err("color_blend(): tensors must have same shape".into())); }
+                        let out: Vec<f64> = da.iter().zip(db.iter()).map(|(&a, &b)| a * alpha + b * (1.0 - alpha)).collect();
+                        Ok(Value::Tensor { shape: sa.clone(), data: out })
+                    }
+                    _ => Err(self.err("color_blend(): expected two tensors".into())),
+                }
+            }
+
             _ => Err(self.err(format!("unknown builtin '{}'", name))),
         }
     }
@@ -6322,6 +6785,176 @@ fn extract_f64_vec(val: &Value) -> Result<Vec<f64>, String> {
         }).collect(),
         _ => Err(format!("expected tensor or numeric array, got {}", value_type(val))),
     }
+}
+
+// ─── core.interp helpers ─────────────────────────────────────────────────────
+
+fn interp_linear_impl(xs: &[f64], ys: &[f64], x: f64) -> f64 {
+    let n = xs.len();
+    if n == 1 { return ys[0]; }
+    let mut i = 0;
+    while i + 1 < n - 1 && xs[i + 1] <= x { i += 1; }
+    let x0 = xs[i]; let x1 = xs[i + 1];
+    let y0 = ys[i]; let y1 = ys[i + 1];
+    if (x1 - x0).abs() < 1e-15 { return y0; }
+    y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+}
+
+/// Natural cubic spline — tridiagonal Thomas algorithm, O(n)
+fn natural_cubic_spline_eval(xs: &[f64], ys: &[f64], x: f64) -> f64 {
+    let n = xs.len();
+    if n == 1 { return ys[0]; }
+    if n == 2 { return interp_linear_impl(xs, ys, x); }
+    let m = n - 1;
+    let h: Vec<f64> = (0..m).map(|i| xs[i+1] - xs[i]).collect();
+    let mut alpha: Vec<f64> = vec![0.0; m];
+    for i in 1..m {
+        alpha[i] = 3.0 * ((ys[i+1] - ys[i]) / h[i] - (ys[i] - ys[i-1]) / h[i-1]);
+    }
+    let mut l = vec![1.0f64; n];
+    let mut mu = vec![0.0f64; n];
+    let mut z = vec![0.0f64; n];
+    for i in 1..m {
+        l[i] = 2.0 * (xs[i+1] - xs[i-1]) - h[i-1] * mu[i-1];
+        if l[i].abs() < 1e-15 { l[i] = 1e-15; }
+        mu[i] = h[i] / l[i];
+        z[i] = (alpha[i] - h[i-1] * z[i-1]) / l[i];
+    }
+    let mut c = vec![0.0f64; n];
+    let mut b_coef = vec![0.0f64; m];
+    let mut d_coef = vec![0.0f64; m];
+    for j in (0..m).rev() {
+        c[j] = z[j] - mu[j] * c[j+1];
+        b_coef[j] = (ys[j+1] - ys[j]) / h[j] - h[j] * (c[j+1] + 2.0 * c[j]) / 3.0;
+        d_coef[j] = (c[j+1] - c[j]) / (3.0 * h[j]);
+    }
+    let mut seg = 0;
+    for i in 0..m { if x >= xs[i] { seg = i; } }
+    let dx = x - xs[seg];
+    ys[seg] + b_coef[seg]*dx + c[seg]*dx*dx + d_coef[seg]*dx*dx*dx
+}
+
+// ─── core.sparse helpers ─────────────────────────────────────────────────────
+
+fn sparse_extract(v: &Value) -> Result<(i64, i64, Vec<(i64, i64, f64)>), String> {
+    match v {
+        Value::Struct { name, fields } if name == "Sparse" => {
+            let rows = match fields.get("rows") {
+                Some(Value::Int(i)) => *i,
+                _ => return Err("sparse: missing rows field".into()),
+            };
+            let cols = match fields.get("cols") {
+                Some(Value::Int(i)) => *i,
+                _ => return Err("sparse: missing cols field".into()),
+            };
+            let entries = match fields.get("data") {
+                Some(Value::Array(arr)) => {
+                    arr.iter().map(|e| match e {
+                        Value::Array(triple) if triple.len() == 3 => {
+                            let r = match &triple[0] { Value::Int(i) => *i, _ => return Err("sparse: bad row".into()) };
+                            let c = match &triple[1] { Value::Int(i) => *i, _ => return Err("sparse: bad col".into()) };
+                            let val = match &triple[2] {
+                                Value::Float(f) => *f,
+                                Value::Int(i) => *i as f64,
+                                _ => return Err("sparse: bad val".into()),
+                            };
+                            Ok((r, c, val))
+                        }
+                        _ => Err("sparse: malformed entry".into()),
+                    }).collect::<Result<Vec<_>, String>>()?
+                }
+                _ => return Err("sparse: missing data field".into()),
+            };
+            Ok((rows, cols, entries))
+        }
+        _ => Err(format!("expected Sparse matrix (use sparse_new()), got {}", value_type(v))),
+    }
+}
+
+fn sparse_pack(rows: i64, cols: i64, entries: Vec<(i64, i64, f64)>) -> Value {
+    let mut fields = std::collections::BTreeMap::new();
+    fields.insert("rows".to_string(), Value::Int(rows));
+    fields.insert("cols".to_string(), Value::Int(cols));
+    let data = entries.into_iter().map(|(r, c, v)| {
+        Value::Array(vec![Value::Int(r), Value::Int(c), Value::Float(v)])
+    }).collect();
+    fields.insert("data".to_string(), Value::Array(data));
+    Value::Struct { name: "Sparse".to_string(), fields }
+}
+
+// ─── core.color helpers ───────────────────────────────────────────────────────
+
+fn rgb_to_hsv(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    let cmax = r.max(g).max(b);
+    let cmin = r.min(g).min(b);
+    let delta = cmax - cmin;
+    let v = cmax;
+    let s = if cmax < 1e-10 { 0.0 } else { delta / cmax };
+    let h = if delta < 1e-10 {
+        0.0
+    } else if (cmax - r).abs() < 1e-10 {
+        let raw = 60.0 * ((g - b) / delta);
+        raw.rem_euclid(360.0)
+    } else if (cmax - g).abs() < 1e-10 {
+        60.0 * ((b - r) / delta + 2.0)
+    } else {
+        60.0 * ((r - g) / delta + 4.0)
+    };
+    (h, s, v)
+}
+
+fn hsv_to_rgb(h: f64, s: f64, v: f64) -> (f64, f64, f64) {
+    if s < 1e-10 { return (v, v, v); }
+    let h = h.rem_euclid(360.0);
+    let i = (h / 60.0).floor() as i64;
+    let f = h / 60.0 - i as f64;
+    let p = v * (1.0 - s);
+    let q = v * (1.0 - s * f);
+    let t = v * (1.0 - s * (1.0 - f));
+    match i % 6 {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    }
+}
+
+fn rgb_to_lab(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    fn linearize(c: f64) -> f64 {
+        let c = c / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055_f64).powf(2.4) }
+    }
+    let rl = linearize(r); let gl = linearize(g); let bl = linearize(b);
+    let x = rl*0.4124564 + gl*0.3575761 + bl*0.1804375;
+    let y = rl*0.2126729 + gl*0.7151522 + bl*0.0721750;
+    let z = rl*0.0193339 + gl*0.1191920 + bl*0.9503041;
+    fn f_lab(t: f64) -> f64 {
+        if t > 0.008856 { t.cbrt() } else { 7.787 * t + 16.0/116.0 }
+    }
+    let fx = f_lab(x / 0.95047); let fy = f_lab(y / 1.00000); let fz = f_lab(z / 1.08883);
+    (116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz))
+}
+
+fn lab_to_rgb(l: f64, a: f64, b: f64) -> (f64, f64, f64) {
+    let fy = (l + 16.0) / 116.0;
+    let fx = a / 500.0 + fy;
+    let fz = fy - b / 200.0;
+    fn finv(t: f64) -> f64 {
+        if t > 0.2069 { t * t * t } else { (t - 16.0/116.0) / 7.787 }
+    }
+    let x = finv(fx) * 0.95047;
+    let y = finv(fy) * 1.00000;
+    let z = finv(fz) * 1.08883;
+    let r =  x*3.2404542 - y*1.5371385 - z*0.4985314;
+    let g = -x*0.9692660 + y*1.8760108 + z*0.0415560;
+    let bl = x*0.0556434 - y*0.2040259 + z*1.0572252;
+    fn gamma(c: f64) -> f64 {
+        let c = c.max(0.0).min(1.0);
+        if c <= 0.0031308 { 12.92 * c } else { 1.055 * c.powf(1.0/2.4) - 0.055 }
+    }
+    (gamma(r)*255.0, gamma(g)*255.0, gamma(bl)*255.0)
 }
 
 // ─── core.graph helpers ──────────────────────────────────────────────────────
@@ -9346,6 +9979,336 @@ mod tests {
                 }).sum();
                 assert!((total - 1.0).abs() < 1e-6, "PageRank sums to 1, got {}", total);
             }
+            _ => panic!("expected array"),
+        }
+    }
+
+    // ─── core.interp tests (v1.7.0) ──────────────────────────────────────────
+
+    #[test]
+    fn test_interp_lerp() {
+        assert_eq!(eval("interp_lerp(0.0, 10.0, 0.5)"), Value::Float(5.0));
+    }
+
+    #[test]
+    fn test_interp_clamp() {
+        assert_eq!(eval("interp_clamp(15.0, 0.0, 10.0)"), Value::Float(10.0));
+        assert_eq!(eval("interp_clamp(-3.0, 0.0, 10.0)"), Value::Float(0.0));
+        assert_eq!(eval("interp_clamp(5.0, 0.0, 10.0)"), Value::Float(5.0));
+    }
+
+    #[test]
+    fn test_interp_smoothstep_bounds() {
+        assert_eq!(eval("interp_smoothstep(0.0, 1.0, 0.0)"), Value::Float(0.0));
+        assert_eq!(eval("interp_smoothstep(0.0, 1.0, 1.0)"), Value::Float(1.0));
+    }
+
+    #[test]
+    fn test_interp_smoothstep_midpoint() {
+        let v = eval("interp_smoothstep(0.0, 1.0, 0.5)");
+        match v { Value::Float(f) => assert!((f - 0.5).abs() < 0.01, "got {}", f), _ => panic!() }
+    }
+
+    #[test]
+    fn test_interp_linear() {
+        let v = eval(r#"
+            let xs = [0.0, 1.0, 2.0]
+            let ys = [0.0, 10.0, 20.0]
+            interp_linear(xs, ys, 1.5)
+        "#);
+        match v { Value::Float(f) => assert!((f - 15.0).abs() < 1e-9, "got {}", f), _ => panic!() }
+    }
+
+    #[test]
+    fn test_interp_nearest() {
+        let v = eval(r#"
+            let xs = [0.0, 1.0, 2.0]
+            let ys = [0.0, 10.0, 20.0]
+            interp_nearest(xs, ys, 0.4)
+        "#);
+        match v { Value::Float(f) => assert!((f - 0.0).abs() < 1e-9, "nearest to 0.4 is ys[0]=0 got {}", f), _ => panic!() }
+    }
+
+    #[test]
+    fn test_interp_cubic_linear_data() {
+        let v = eval(r#"
+            let xs = [0.0, 1.0, 2.0, 3.0]
+            let ys = [0.0, 1.0, 2.0, 3.0]
+            interp_cubic(xs, ys, 1.5)
+        "#);
+        match v { Value::Float(f) => assert!((f - 1.5).abs() < 0.01, "got {}", f), _ => panic!() }
+    }
+
+    #[test]
+    fn test_interp_linear_arr() {
+        let v = eval(r#"
+            let xs = [0.0, 1.0, 2.0]
+            let ys = [0.0, 10.0, 20.0]
+            interp_linear_arr(xs, ys, [0.5, 1.5])
+        "#);
+        match v {
+            Value::Tensor { data, .. } => {
+                assert!((data[0] - 5.0).abs() < 1e-9, "got {}", data[0]);
+                assert!((data[1] - 15.0).abs() < 1e-9, "got {}", data[1]);
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_interp_resample_length() {
+        let v = eval(r#"
+            let sig = [0.0, 1.0, 0.0]
+            interp_resample(sig, 2)
+        "#);
+        match v {
+            Value::Tensor { shape, .. } => assert_eq!(shape[0], 5, "3pts*factor2 = 5"),
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_interp_bilinear_corner() {
+        // corners 0,0,0,1 with x=0.5,y=0.5 → 0.25
+        let v = eval("interp_bilinear(0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.5, 0.5)");
+        match v { Value::Float(f) => assert!((f - 0.25).abs() < 1e-9, "got {}", f), _ => panic!() }
+    }
+
+    #[test]
+    fn test_interp_grid_1d() {
+        let v = eval("interp_grid_1d(0.0, 1.0, 5)");
+        match v {
+            Value::Array(a) => {
+                assert_eq!(a.len(), 5);
+                assert_eq!(a[0], Value::Float(0.0));
+                assert_eq!(a[4], Value::Float(1.0));
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_interp_extrapolate() {
+        let v = eval(r#"
+            let xs = [0.0, 1.0]
+            let ys = [0.0, 2.0]
+            interp_extrapolate(xs, ys, 3.0)
+        "#);
+        match v { Value::Float(f) => assert!((f - 6.0).abs() < 1e-9, "got {}", f), _ => panic!() }
+    }
+
+    // ─── core.sparse tests (v1.7.0) ──────────────────────────────────────────
+
+    #[test]
+    fn test_sparse_new() {
+        let v = eval("sparse_new(3, 4)");
+        match v { Value::Struct { name, .. } => assert_eq!(name, "Sparse"), _ => panic!("expected Sparse struct") }
+    }
+
+    #[test]
+    fn test_sparse_rows_cols() {
+        let v = eval("sparse_rows(sparse_new(3, 4))");
+        assert_eq!(v, Value::Int(3));
+        let v2 = eval("sparse_cols(sparse_new(3, 4))");
+        assert_eq!(v2, Value::Int(4));
+    }
+
+    #[test]
+    fn test_sparse_set_get() {
+        let v = eval(r#"
+            let sp = sparse_new(3, 3)
+            let sp2 = sparse_set(sp, 1, 2, 5.0)
+            sparse_get(sp2, 1, 2)
+        "#);
+        assert_eq!(v, Value::Float(5.0));
+    }
+
+    #[test]
+    fn test_sparse_get_zero() {
+        let v = eval("sparse_get(sparse_new(3,3), 0, 0)");
+        assert_eq!(v, Value::Float(0.0));
+    }
+
+    #[test]
+    fn test_sparse_nnz() {
+        let v = eval(r#"
+            let sp = sparse_set(sparse_set(sparse_new(3,3), 0, 0, 1.0), 1, 1, 2.0)
+            sparse_nnz(sp)
+        "#);
+        assert_eq!(v, Value::Int(2));
+    }
+
+    #[test]
+    fn test_sparse_to_dense() {
+        let v = eval(r#"
+            let sp = sparse_set(sparse_new(2, 2), 0, 1, 7.0)
+            sparse_to_dense(sp)
+        "#);
+        match v {
+            Value::Tensor { shape, data } => {
+                assert_eq!(shape, vec![2, 2]);
+                assert_eq!(data[1], 7.0);
+                assert_eq!(data[0], 0.0);
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_sparse_from_dense_roundtrip() {
+        let v = eval(r#"
+            let t = reshape(arange(4), [2, 2])
+            let sp = sparse_from_dense(t)
+            sparse_nnz(sp)
+        "#);
+        // arange(4) = [0,1,2,3], reshaped to 2x2; only 3 non-zeros (0 omitted)
+        assert_eq!(v, Value::Int(3));
+    }
+
+    #[test]
+    fn test_sparse_transpose() {
+        let v = eval(r#"
+            let sp = sparse_set(sparse_new(2, 3), 0, 2, 9.0)
+            let spt = sparse_transpose(sp)
+            sparse_get(spt, 2, 0)
+        "#);
+        assert_eq!(v, Value::Float(9.0));
+    }
+
+    #[test]
+    fn test_sparse_matmul_dense() {
+        let v = eval(r#"
+            let sp = sparse_set(sparse_set(sparse_new(2,2), 0, 0, 1.0), 1, 1, 2.0)
+            let x = arange(2) + 3.0
+            sparse_matmul_dense(sp, x)
+        "#);
+        match v {
+            Value::Tensor { data, .. } => {
+                assert_eq!(data[0], 3.0);
+                assert_eq!(data[1], 8.0);
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    // ─── core.color tests (v1.7.0) ───────────────────────────────────────────
+
+    #[test]
+    fn test_color_rgb_to_gray() {
+        let v = eval("color_rgb_to_gray(255.0, 0.0, 0.0)");
+        match v { Value::Float(f) => assert!((f - 76.245).abs() < 1.0, "got {}", f), _ => panic!() }
+    }
+
+    #[test]
+    fn test_color_rgb_to_hsv_red() {
+        let v = eval("color_rgb_to_hsv(255.0, 0.0, 0.0)");
+        match v {
+            Value::Array(a) => {
+                match &a[0] { Value::Float(h) => assert!((*h).abs() < 1.0 || (*h - 360.0).abs() < 1.0, "hue={}", h), _ => panic!() }
+                match &a[2] { Value::Float(v) => assert!((*v - 1.0).abs() < 0.01, "val={}", v), _ => panic!() }
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_color_hsv_to_rgb_roundtrip() {
+        let v = eval(r#"
+            let hsv = color_rgb_to_hsv(100.0, 150.0, 200.0)
+            color_hsv_to_rgb(hsv[0], hsv[1], hsv[2])
+        "#);
+        match v {
+            Value::Array(a) => {
+                match &a[0] { Value::Float(r) => assert!((*r - 100.0).abs() < 1.0, "r={}", r), _ => panic!() }
+                match &a[1] { Value::Float(g) => assert!((*g - 150.0).abs() < 1.0, "g={}", g), _ => panic!() }
+                match &a[2] { Value::Float(b) => assert!((*b - 200.0).abs() < 1.0, "b={}", b), _ => panic!() }
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_color_hex_roundtrip() {
+        // Use r##"..."## so that "#FF8040" inside doesn't terminate the raw string
+        let v = eval(r##"
+            let rgb = color_hex_to_rgb("#FF8040")
+            color_rgb_to_hex(rgb[0], rgb[1], rgb[2])
+        "##);
+        assert_eq!(v, Value::String("#FF8040".to_string()));
+    }
+
+    #[test]
+    fn test_color_normalize_denormalize() {
+        // arange(2) gives [0.0, 1.0]; scale to [0, 255] via * 255
+        let v = eval(r#"
+            let t = arange(2) * 255.0
+            let n = color_normalize(t)
+            color_denormalize(n)
+        "#);
+        match v {
+            Value::Tensor { data, .. } => {
+                assert!((data[0] - 0.0).abs() < 1e-9);
+                assert!((data[1] - 255.0).abs() < 1e-9);
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_color_invert() {
+        let v = eval(r#"
+            let t = linspace(0.0, 1.0, 3)
+            color_invert(t)
+        "#);
+        match v {
+            Value::Tensor { data, .. } => {
+                assert!((data[0] - 1.0).abs() < 1e-9, "data[0]={}", data[0]);
+                assert!((data[2] - 0.0).abs() < 1e-9, "data[2]={}", data[2]);
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_color_grayscale_tensor() {
+        // reshape a flat 6-element tensor into shape [2,3] representing 2 RGB pixels
+        let v = eval(r#"
+            let flat = arange(6) * 0.0 + 255.0
+            let img = reshape(flat, [2, 3])
+            color_grayscale_tensor(img)
+        "#);
+        match v {
+            Value::Tensor { shape, .. } => assert_eq!(shape, vec![2]),
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_color_blend() {
+        let v = eval(r#"
+            let a = ones([3])
+            let b = zeros([3])
+            color_blend(a, b, 0.5)
+        "#);
+        match v {
+            Value::Tensor { data, .. } => {
+                assert!((data[0] - 0.5).abs() < 1e-9, "data[0]={}", data[0]);
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_color_rgb_to_lab_roundtrip() {
+        let v = eval(r#"
+            let lab = color_rgb_to_lab(200.0, 100.0, 50.0)
+            color_lab_to_rgb(lab[0], lab[1], lab[2])
+        "#);
+        match v {
+            Value::Array(a) => match &a[0] {
+                Value::Float(r) => assert!((*r - 200.0).abs() < 2.0, "r={}", r),
+                _ => panic!(),
+            },
             _ => panic!("expected array"),
         }
     }

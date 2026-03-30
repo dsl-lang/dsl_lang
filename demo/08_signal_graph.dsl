@@ -32,31 +32,31 @@ while i < n {
 show("Signal (16 samples, 2Hz + 5Hz):")
 show(signal)
 
-# Forward FFT — returns complex magnitudes as flat [re0, im0, re1, im1, ...] tensor
-let spectrum = signal_fft(signal)
-show("FFT output length (complex pairs): {len(spectrum)}")
+# Forward FFT — returns [real_tensor, imag_tensor]
+let spectrum = fft(signal)
+show("FFT output: [real_tensor, imag_tensor] pair")
 
-# Magnitude spectrum — human-readable power at each frequency bin
-let mags = signal_magnitude(spectrum)
+# Magnitude spectrum — fft_magnitude takes the original signal directly
+let mags = fft_magnitude(signal)
 show("Magnitude spectrum:")
 show(mags)
 
 # Frequency axis (bin → Hz) for a 16-point FFT at sample_rate=16
-let freqs = signal_freqs(n, 16.0)
+let freqs = fft_freqs(n, 16.0)
 show("Frequency bins (Hz):")
 show(freqs)
 
-# Inverse FFT — should reconstruct the original signal
-let reconstructed = signal_ifft(spectrum)
+# Inverse FFT — takes [re, im] array from fft(), reconstructs original signal
+let reconstructed = ifft(spectrum)
 show("Reconstructed signal (first 4 values):")
 show(reconstructed[0:4])
 
 show("")
 show("=== Window Functions ===")
 
-let hann   = signal_window_hann(8)
-let hamming = signal_window_hamming(8)
-let blackman = signal_window_blackman(8)
+let hann    = window_hann(8)
+let hamming = window_hamming(8)
+let blackman = window_blackman(8)
 show("Hann window (8 points):     {hann}")
 show("Hamming window (8 points):  {hamming}")
 show("Blackman window (8 points): {blackman}")
@@ -67,14 +67,14 @@ show("=== Convolution & Correlation ===")
 # 1D convolution: smooth a step signal with a box filter
 let step = [0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0]
 let box_filter = [0.333, 0.333, 0.333]
-let smoothed = signal_convolve(step, box_filter)
+let smoothed = convolve(step, box_filter)
 show("Step signal:          {step}")
 show("Box-smoothed signal:  {smoothed}")
 
 # Cross-correlation: find where two signals align
 let sig_a = [1.0, 0.0, 0.0, 0.0, 0.0]
 let sig_b = [0.0, 0.0, 1.0, 0.0, 0.0]
-let xcorr = signal_correlate(sig_a, sig_b)
+let xcorr = correlate(sig_a, sig_b)
 show("Cross-correlation (delayed signal): {xcorr}")
 
 show("")
@@ -83,7 +83,7 @@ show("=== Spectrogram ===")
 # Short-time Fourier transform — time-frequency representation
 # Returns a 2D tensor: rows = time frames, cols = frequency bins
 let long_signal = [1.0, 0.5, 0.0, -0.5, -1.0, -0.5, 0.0, 0.5, 1.0, 0.5, 0.0, -0.5, -1.0, -0.5, 0.0, 0.5]
-let spec = signal_spectrogram(long_signal, 4, 2)   # window=4, hop=2
+let spec = spectrogram(long_signal, 4, 2)   # window=4, hop=2
 show("Spectrogram shape: {tensor_shape(spec)}")
 show("(rows=time frames, cols=freq bins)")
 
@@ -101,20 +101,19 @@ let g = graph_add_node(g, "C")
 let g = graph_add_node(g, "D")
 let g = graph_add_node(g, "E")
 
-#   A --4-- B --2-- D
-#   |       |       |
-#   3       1       5
-#   |       |       |
-#   C ------+--6-- E
-let g = graph_add_edge(g, "A", "B", 4.0)
-let g = graph_add_edge(g, "A", "C", 3.0)
-let g = graph_add_edge(g, "B", "C", 1.0)
-let g = graph_add_edge(g, "B", "D", 2.0)
-let g = graph_add_edge(g, "C", "E", 6.0)
-let g = graph_add_edge(g, "D", "E", 5.0)
+#   A --- B --- D
+#   |     |     |
+#   |     |     |
+#   C ----+---- E
+let g = graph_add_edge(g, "A", "B")
+let g = graph_add_edge(g, "A", "C")
+let g = graph_add_edge(g, "B", "C")
+let g = graph_add_edge(g, "B", "D")
+let g = graph_add_edge(g, "C", "E")
+let g = graph_add_edge(g, "D", "E")
 
 show("Nodes: {graph_nodes(g)}")
-show("Edges (count): {graph_num_edges(g)}")
+show("Edges (count): {graph_edge_count(g)}")
 
 show("")
 show("=== Breadth-First Search (BFS) ===")
@@ -129,14 +128,23 @@ show("DFS from A: {dfs_order}")
 
 show("")
 show("=== Dijkstra Shortest Paths ===")
-let dists = graph_dijkstra(g, "A")
 show("Shortest distances from A:")
-show("  A → A: {graph_dist(dists, \"A\")}")
-show("  A → B: {graph_dist(dists, \"B\")}")
-show("  A → C: {graph_dist(dists, \"C\")}")
-show("  A → D: {graph_dist(dists, \"D\")}")
-show("  A → E: {graph_dist(dists, \"E\")}")
-# Expected: A=0, B=4, C=3, D=6, E=9 (via A→B→C not cheapest; A→C=3, C→E=9, A→B→D=6, D→E=11)
+let path_aa = graph_shortest_path(g, "A", "A")
+let path_ab = graph_shortest_path(g, "A", "B")
+let path_ac = graph_shortest_path(g, "A", "C")
+let path_ad = graph_shortest_path(g, "A", "D")
+let path_ae = graph_shortest_path(g, "A", "E")
+let dist_aa = path_aa[1]
+let dist_ab = path_ab[1]
+let dist_ac = path_ac[1]
+let dist_ad = path_ad[1]
+let dist_ae = path_ae[1]
+show("  A → A: {dist_aa}")
+show("  A → B: {dist_ab}")
+show("  A → C: {dist_ac}")
+show("  A → D: {dist_ad}")
+show("  A → E: {dist_ae}")
+# Expected (unweighted, all edges=1): A=0, B=1, C=1, D=2, E=2
 
 show("")
 show("=== Topological Sort ===")
@@ -148,11 +156,11 @@ let dag = graph_add_node(dag, "embed")
 let dag = graph_add_node(dag, "train")
 let dag = graph_add_node(dag, "evaluate")
 
-let dag = graph_add_edge(dag, "preprocess", "tokenize", 1.0)
-let dag = graph_add_edge(dag, "tokenize", "embed", 1.0)
-let dag = graph_add_edge(dag, "embed", "train", 1.0)
-let dag = graph_add_edge(dag, "train", "evaluate", 1.0)
-let dag = graph_add_edge(dag, "preprocess", "embed", 1.0)
+let dag = graph_add_edge(dag, "preprocess", "tokenize")
+let dag = graph_add_edge(dag, "tokenize", "embed")
+let dag = graph_add_edge(dag, "embed", "train")
+let dag = graph_add_edge(dag, "train", "evaluate")
+let dag = graph_add_edge(dag, "preprocess", "embed")
 
 let topo = graph_topo_sort(dag)
 show("ML pipeline topological order: {topo}")
@@ -166,12 +174,12 @@ let ug = graph_add_node(ug, "B")
 let ug = graph_add_node(ug, "C")
 let ug = graph_add_node(ug, "X")
 let ug = graph_add_node(ug, "Y")
-let ug = graph_add_edge(ug, "A", "B", 1.0)
-let ug = graph_add_edge(ug, "B", "C", 1.0)
-let ug = graph_add_edge(ug, "X", "Y", 1.0)
-let components = graph_components(ug)
+let ug = graph_add_edge(ug, "A", "B")
+let ug = graph_add_edge(ug, "B", "C")
+let ug = graph_add_edge(ug, "X", "Y")
+let components = graph_connected_components(ug)
 show("Connected components: {len(components)}")
-show("(expected: 2 — one cluster {A,B,C} and one {X,Y})")
+show("(expected: 2 — one cluster A,B,C and one X,Y)")
 
 show("")
 show("=== PageRank ===")
@@ -182,14 +190,14 @@ let web = graph_add_node(web, "about")
 let web = graph_add_node(web, "blog")
 let web = graph_add_node(web, "post")
 
-let web = graph_add_edge(web, "home", "about", 1.0)
-let web = graph_add_edge(web, "home", "blog", 1.0)
-let web = graph_add_edge(web, "blog", "post", 1.0)
-let web = graph_add_edge(web, "post", "home", 1.0)
-let web = graph_add_edge(web, "about", "home", 1.0)
+let web = graph_add_edge(web, "home", "about")
+let web = graph_add_edge(web, "home", "blog")
+let web = graph_add_edge(web, "blog", "post")
+let web = graph_add_edge(web, "post", "home")
+let web = graph_add_edge(web, "about", "home")
 
-let ranks = graph_pagerank(web, 0.85, 50)
-show("PageRank scores (damping=0.85, 50 iters):")
+let ranks = graph_page_rank(web, 0.85)
+show("PageRank scores (damping=0.85):")
 show(ranks)
 show("(higher = more important page)")
 

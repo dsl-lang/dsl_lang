@@ -67,7 +67,8 @@ while gi < len(dense_x) {
     push(dense_y, interp_cubic(ctrl_x, ctrl_y, dense_x[gi]))
     gi = gi + 1
 }
-show("Dense cubic curve sampled at 41 pts (first 5): {dense_y[0:5]}")
+let dense_y_t = tensor(dense_y)
+show("Dense cubic curve sampled at 41 pts (first 5): {dense_y_t[0:5]}")
 
 show("")
 show("=== Smoothstep & Extrapolation ===")
@@ -219,12 +220,12 @@ show("")
 show("=== Tensor-Level Image Operations ===")
 
 # Simulate a tiny 3-pixel "image" in normalized [0,1] RGB format
-let red_norm   = [1.0, 0.0, 0.0]
-let green_norm = [0.0, 1.0, 0.0]
-let blue_norm  = [0.0, 0.0, 1.0]
+let red_norm   = tensor([1.0, 0.0, 0.0])
+let green_norm = tensor([0.0, 1.0, 0.0])
+let blue_norm  = tensor([0.0, 0.0, 1.0])
 
 # Normalize raw uint8 pixel values to [0,1]
-let raw_pixel = [200.0, 100.0, 50.0]
+let raw_pixel = tensor([200.0, 100.0, 50.0])
 let norm_pixel = color_normalize(raw_pixel)
 show("Normalize [200, 100, 50] → {norm_pixel}")
 
@@ -236,36 +237,33 @@ show("Denormalize → {raw_again}")
 let dim = color_brightness(red_norm, 0.5)
 show("Dim red by 0.5: {dim}")      # [0.5, 0.0, 0.0]
 let bright = color_brightness(dim, 3.0)
-show("Brighten back ×3: {bright}") # [1.5, 0.0, 0.0] — clamped if needed
+show("Brighten back x3: {bright}") # clamped to 1.0
 
 # Contrast: (x - 0.5) * factor + 0.5 per channel
-let mid_gray = [0.5, 0.5, 0.5]
-show("Contrast ×2 of mid gray: {color_contrast(mid_gray, 2.0)}")  # [0.5, 0.5, 0.5]
-let light = [0.8, 0.8, 0.8]
-show("Contrast ×2 of [0.8,0.8,0.8]: {color_contrast(light, 2.0)}")  # [1.1, 1.1, 1.1]
+let mid_gray = tensor([0.5, 0.5, 0.5])
+let contrast_mid = color_contrast(mid_gray, 2.0)
+show("Contrast x2 of mid gray: {contrast_mid}")  # [0.5, 0.5, 0.5]
+let light = tensor([0.8, 0.8, 0.8])
+let contrast_light = color_contrast(light, 2.0)
+show("Contrast x2 of [0.8,0.8,0.8]: {contrast_light}")
 
 # Invert: 1.0 - each channel
 let inverted_red = color_invert(red_norm)
 show("Invert red [1,0,0] → {inverted_red}")   # [0.0, 1.0, 1.0] = cyan
 
 # Alpha blending: out = alpha*fg + (1-alpha)*bg
-let fg = [1.0, 0.0, 0.0]   # red foreground
-let bg = [0.0, 0.0, 1.0]   # blue background
+let fg = tensor([1.0, 0.0, 0.0])   # red foreground
+let bg = tensor([0.0, 0.0, 1.0])   # blue background
 let blended_30 = color_blend(fg, bg, 0.3)
 let blended_70 = color_blend(fg, bg, 0.7)
-show("Blend red/blue at α=0.3: {blended_30}")  # mostly blue
-show("Blend red/blue at α=0.7: {blended_70}")  # mostly red
+show("Blend red/blue at alpha=0.3: {blended_30}")  # mostly blue
+show("Blend red/blue at alpha=0.7: {blended_70}")  # mostly red
 
 show("")
 show("=== Grayscale on Pixel Tensor ===")
 
 # batch of normalized RGB pixels: shape [4, 3]
-let pixels = tensor([
-    [1.0, 0.0, 0.0],    # red
-    [0.0, 1.0, 0.0],    # green
-    [0.0, 0.0, 1.0],    # blue
-    [1.0, 1.0, 1.0],    # white
-])
+let pixels = tensor([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], [4, 3])   # red, green, blue, white
 let gray_batch = color_grayscale_tensor(pixels)
 show("Per-pixel grayscale [4 pixels]:")
 show(gray_batch)
@@ -275,36 +273,38 @@ show("")
 show("=== Practical Pipeline: Normalize → Adjust → Grayscale ===")
 
 # Simulate an image preprocessing step
-let raw_image = tensor([
-    [200.0, 150.0, 100.0],
-    [50.0,  200.0, 255.0],
-    [128.0, 128.0, 128.0],
-])
+let raw_image = tensor([200.0, 150.0, 100.0, 50.0, 200.0, 255.0, 128.0, 128.0, 128.0], [3, 3])
 show("Raw image (3 pixels, uint8 scale):")
 show(raw_image)
 
 # Step 1: normalize each row (pixel) independently
-let mut norm_pixels = []
+let mut norm_flat = []
 let mut pi = 0
 while pi < 3 {
-    let pix = [raw_image[pi][0], raw_image[pi][1], raw_image[pi][2]]
-    push(norm_pixels, color_normalize(pix))
+    let pix = tensor([raw_image[pi][0], raw_image[pi][1], raw_image[pi][2]])
+    let np = color_normalize(pix)
+    push(norm_flat, np[0])
+    push(norm_flat, np[1])
+    push(norm_flat, np[2])
     pi = pi + 1
 }
-let norm_img = tensor(norm_pixels)
+let norm_img = tensor(norm_flat, [3, 3])
 show("Normalized to [0,1]:")
 show(norm_img)
 
 # Step 2: bump contrast
-let mut contrast_pixels = []
+let mut contrast_flat = []
 let mut ci = 0
 while ci < 3 {
-    let pix = [norm_img[ci][0], norm_img[ci][1], norm_img[ci][2]]
-    push(contrast_pixels, color_contrast(pix, 1.5))
+    let pix = tensor([norm_img[ci][0], norm_img[ci][1], norm_img[ci][2]])
+    let cp = color_contrast(pix, 1.5)
+    push(contrast_flat, cp[0])
+    push(contrast_flat, cp[1])
+    push(contrast_flat, cp[2])
     ci = ci + 1
 }
-show("After contrast 1.5×:")
-show(tensor(contrast_pixels))
+show("After contrast 1.5x:")
+show(tensor(contrast_flat, [3, 3]))
 
 # Step 3: grayscale
 let final_gray = color_grayscale_tensor(norm_img)
