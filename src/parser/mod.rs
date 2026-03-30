@@ -574,6 +574,14 @@ impl Parser {
         loop {
             match self.peek_kind() {
                 TokenKind::LParen => {
+                    // Only treat as function call if the '(' is on the same line
+                    // as the end of the previous expression (prevents `val\n(expr)` being
+                    // parsed as `val(expr)` when newlines act as implicit statement separators).
+                    let prev_line = if self.pos > 0 { self.tokens[self.pos - 1].span.line } else { 0 };
+                    let lparen_line = self.tokens[self.pos].span.line;
+                    if lparen_line != prev_line {
+                        break;
+                    }
                     let span = self.advance().span;
                     let (args, named_args) = self.parse_call_args()?;
                     self.expect(TokenKind::RParen)?;
@@ -847,6 +855,25 @@ impl Parser {
             TokenKind::Identifier(name) => {
                 let name = name.clone();
                 let span = self.advance().span;
+                // Handle qualified enum patterns: Shape::Circle(r) or Shape::Variant
+                let constructor_name = if self.check(&TokenKind::ColonColon) {
+                    self.advance(); // consume ::
+                    match &self.peek().kind {
+                        TokenKind::Identifier(variant) => {
+                            let variant = variant.clone();
+                            self.advance();
+                            variant
+                        }
+                        _ => {
+                            return Err(ParseError {
+                                message: "expected variant name after '::'".to_string(),
+                                span: self.current_span(),
+                            });
+                        }
+                    }
+                } else {
+                    name.clone()
+                };
                 if self.check(&TokenKind::LParen) {
                     self.advance();
                     let mut fields = Vec::new();
@@ -858,7 +885,10 @@ impl Parser {
                         }
                     }
                     self.expect(TokenKind::RParen)?;
-                    Ok(Pattern::Constructor { name, fields, span })
+                    Ok(Pattern::Constructor { name: constructor_name, fields, span })
+                } else if constructor_name != name {
+                    // Qualified path with no fields: Shape::None etc.
+                    Ok(Pattern::Constructor { name: constructor_name, fields: vec![], span })
                 } else {
                     Ok(Pattern::Ident(name, span))
                 }

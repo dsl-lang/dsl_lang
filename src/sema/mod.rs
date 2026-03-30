@@ -465,13 +465,16 @@ impl Analyzer {
                 // Analyze the value first (before defining the name)
                 self.analyze_expr(value);
 
-                // Check for duplicate in current scope
-                if self.current_scope().symbols.contains_key(name) {
-                    self.error(SemaError {
-                        message: format!("'{}' is already defined in this scope", name),
-                        span: span.clone(),
-                        kind: ErrorKind::DuplicateDeclaration,
-                    });
+                // Check for duplicate in current scope (allow shadowing builtins)
+                if let Some(existing) = self.current_scope().symbols.get(name) {
+                    let is_builtin = matches!(existing.kind, SymbolKind::Builtin { .. });
+                    if !is_builtin {
+                        self.error(SemaError {
+                            message: format!("'{}' is already defined in this scope", name),
+                            span: span.clone(),
+                            kind: ErrorKind::DuplicateDeclaration,
+                        });
+                    }
                 }
 
                 // Check if it's a function definition (lambda)

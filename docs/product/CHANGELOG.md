@@ -7,6 +7,34 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [Unreleased] — v1.5.2 LLVM Float Array Codegen
+
+### Added
+
+- **Float arrays in LLVM compiled mode** — `[1.0, 2.0, 3.0]` and `let mut preds = []` with `push()` now compile to native code. Previously LLVM codegen only supported integer arrays.
+- **`push()` builtin in LLVM codegen** — `push(arr, val)` now works in compiled mode. Reallocates the buffer, copies old data, appends the new element, and updates the variable in-place.
+- **`for x in float_array`** — iterating over a float array in a `for` loop now works in compiled mode; the loop variable gets type `float`.
+- **Cross-function array type inference** — the LLVM compiler now runs up to 3 passes of function signature inference so that functions whose array parameters are only used by passing them to other array-taking functions (e.g. `grad_w` passing `x_data` to `predict`) get correct `FloatArray` types.
+
+### Performance
+
+- **Linear regression 4.5× faster than Python** — the `demo/07_ml_linear_regression.dsl` script now compiles to a native binary that runs in ~9ms average, vs ~41ms for equivalent pure-Python code. Previously this script could not compile at all due to missing array support.
+
+---
+
+## [Unreleased] — v1.5.1 Bug Fixes
+
+### Fixed
+
+- **`let` can now shadow builtin names** — `let pi = 3.14159` no longer errors with "already defined in this scope". Any builtin (constants, functions) can be shadowed by a user `let` binding.
+- **`range(start, stop)` two-arg form** now passes type checking. The type inferencer previously registered `range` as 1-arg only; it now handles 1, 2, or 3 args correctly while preserving the `Array(Int)` return type.
+- **Qualified enum patterns in `match`** — patterns like `Shape::Circle(r)`, `Option::Some(x)`, `Result::Ok(v)` now parse correctly in match arms. Previously caused "expected Arrow, found ColonColon".
+- **`push(arr, val)` mutates the variable in-place** — `push(arr, val)` now updates the named array variable in the environment (in addition to returning the new array). No need to write `arr = push(arr, val)` for the common mutable-accumulator pattern.
+- **Newline-sensitive function call parsing** — `expr\n(subexpr)` on a new line is no longer misinterpreted as a function call `expr(subexpr)`. The parser only treats `(` as a call when it appears on the same line as the preceding expression. This prevents subtle scope bugs when a block expression is followed by a parenthesised expression on the next line.
+- **`if`-without-`else` as a statement** — fixed a demo issue where `if cond { panic(...) }` followed by a new-line expression was parsed as a call due to the above parser bug.
+
+---
+
 ## [Unreleased] — v1.5.0 DS/ML Essentials Standard Library
 
 ### Added

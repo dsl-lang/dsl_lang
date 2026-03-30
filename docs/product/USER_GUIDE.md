@@ -415,7 +415,7 @@ show(arr[4])    # 50
 let a = [1, 2, 3]
 
 len(a)           # 3 — length
-push(a, 4)       # [1, 2, 3, 4] — returns new array (original unchanged)
+push(a, 4)       # [1, 2, 3, 4] — returns new array; also mutates `a` if it is a named variable
 a + [4, 5]       # [1, 2, 3, 4, 5] — concatenation
 ```
 

@@ -263,14 +263,203 @@ fn body_uses_float(stmts: &[Stmt]) -> bool {
     })
 }
 
-/// Infer param and return ValType for a function by scanning its body for float usage.
-fn infer_fn_signature(f: &FnDecl) -> (Vec<ValType>, ValType) {
-    let is_float = body_uses_float(&f.body.stmts);
-    let param_types = f.params.iter().map(|_| {
-        if is_float { ValType::Float } else { ValType::Int }
+/// Returns true if `param_name` is used as an array in the given statements.
+/// `known_array_fns`: map of function_name -> list of param indices that are arrays
+/// (used to propagate array-ness through call sites).
+fn param_used_as_array(
+    param_name: &str,
+    stmts: &[Stmt],
+    known_array_fns: &std::collections::HashMap<String, Vec<usize>>,
+) -> bool {
+    fn expr_uses_as_array(
+        name: &str,
+        e: &Expr,
+        known: &std::collections::HashMap<String, Vec<usize>>,
+    ) -> bool {
+        match e {
+            Expr::Index { object, .. } => {
+                if let Expr::Ident(n, _) = object.as_ref() { if n == name { return true; } }
+                expr_uses_as_array(name, object, known)
+            }
+            Expr::Call { callee, args, .. } => {
+                if let Expr::Ident(fname, _) = callee.as_ref() {
+                    // len(x) or push(x, ...) directly marks x as array
+                    if (fname == "len" || fname == "push") && args.first()
+                        .and_then(|a| if let Expr::Ident(n, _) = a { Some(n.as_str()) } else { None })
+                        == Some(name)
+                    {
+                        return true;
+                    }
+                    // If calling a known function, check if `name` is passed at an array position
+                    if let Some(array_positions) = known.get(fname.as_str()) {
+                        for (i, arg) in args.iter().enumerate() {
+                            if array_positions.contains(&i) {
+                                if let Expr::Ident(n, _) = arg {
+                                    if n == name { return true; }
+                                }
+                            }
+                        }
+                    }
+                }
+                args.iter().any(|a| expr_uses_as_array(name, a, known))
+            }
+            Expr::Binary { left, right, .. } =>
+                expr_uses_as_array(name, left, known) || expr_uses_as_array(name, right, known),
+            Expr::Unary { operand, .. } => expr_uses_as_array(name, operand, known),
+            Expr::If { condition, then_block, else_block, .. } => {
+                expr_uses_as_array(name, condition, known)
+                    || stmts_use_as_array(name, &then_block.stmts, known)
+                    || else_block.as_ref().map_or(false, |b| stmts_use_as_array(name, &b.stmts, known))
+            }
+            Expr::Block(b) => stmts_use_as_array(name, &b.stmts, known),
+            _ => false,
+        }
+    }
+    fn stmts_use_as_array(
+        name: &str,
+        stmts: &[Stmt],
+        known: &std::collections::HashMap<String, Vec<usize>>,
+    ) -> bool {
+        stmts.iter().any(|s| match s {
+            Stmt::Expr(e) => expr_uses_as_array(name, e, known),
+            Stmt::Return { value, .. } => value.as_ref().map_or(false, |e| expr_uses_as_array(name, e, known)),
+            Stmt::Let { value, .. } => expr_uses_as_array(name, value, known),
+            Stmt::While { condition, body, .. } =>
+                expr_uses_as_array(name, condition, known) || stmts_use_as_array(name, &body.stmts, known),
+            Stmt::For { iter, body, .. } =>
+                expr_uses_as_array(name, iter, known) || stmts_use_as_array(name, &body.stmts, known),
+            Stmt::Break(_) | Stmt::Continue(_) => false,
+        })
+    }
+    stmts_use_as_array(param_name, stmts, known_array_fns)
+}
+
+/// Returns true if a function body's return value is an array
+/// (i.e., the last statement returns a variable that was built via push() or is an array literal).
+fn body_returns_array(stmts: &[Stmt]) -> bool {
+    fn expr_is_array(e: &Expr) -> bool {
+        match e {
+            Expr::Array(_, _) => true,
+            Expr::Ident(_, _) => false, // can't tell from name alone
+            Expr::Block(b) => b.stmts.last().map_or(false, |s| stmt_is_array(s)),
+            Expr::If { then_block, else_block, .. } => {
+                then_block.stmts.last().map_or(false, |s| stmt_is_array(s))
+                    || else_block.as_ref().and_then(|b| b.stmts.last()).map_or(false, |s| stmt_is_array(s))
+            }
+            _ => false,
+        }
+    }
+    fn stmt_is_array(s: &Stmt) -> bool {
+        match s {
+            Stmt::Expr(e) => expr_is_array(e),
+            Stmt::Return { value, .. } => value.as_ref().map_or(false, |e| expr_is_array(e)),
+            _ => false,
+        }
+    }
+    // Check if any let-binding is built via push() calls and the last stmt returns it,
+    // OR if any explicit return is an array literal.
+    // Simpler heuristic: if body contains push() calls, function likely returns an array.
+    fn stmts_have_push(stmts: &[Stmt]) -> bool {
+        stmts.iter().any(|s| match s {
+            Stmt::Expr(Expr::Call { callee, .. }) => {
+                matches!(callee.as_ref(), Expr::Ident(n, _) if n == "push")
+            }
+            Stmt::While { body, .. } => stmts_have_push(&body.stmts),
+            Stmt::For { body, .. } => stmts_have_push(&body.stmts),
+            _ => false,
+        })
+    }
+    stmts_have_push(stmts)
+        || stmts.last().map_or(false, |s| stmt_is_array(s))
+}
+
+/// Infer param and return ValType for a function by scanning its body.
+/// `known_array_fns`: previously inferred array-param positions for called functions.
+/// `known_float_array_params`: set of (fn_name, param_idx) that are FloatArrays —
+///   if this function indexes into one of its own array params, it uses floats.
+fn infer_fn_signature(
+    f: &FnDecl,
+    known_array_fns: &std::collections::HashMap<String, Vec<usize>>,
+) -> (Vec<ValType>, ValType) {
+    // First determine which params are arrays
+    let array_params: Vec<bool> = f.params.iter().map(|p| {
+        param_used_as_array(&p.name, &f.body.stmts, known_array_fns)
     }).collect();
-    let ret_type = if is_float { ValType::Float } else { ValType::Int };
+
+    // Check if any float-array param is indexed (which produces a float)
+    // OR if the function is called with known float-array positions
+    let float_array_param_names: Vec<&str> = f.params.iter().enumerate()
+        .filter_map(|(i, p)| {
+            if !array_params[i] { return None; }
+            // Check if this array is passed at a float-array position in any known call
+            // We can detect this by checking if known_array_fns has float context
+            // For now: if the param name is indexed and the function has float literals OR
+            // is called from a float context, treat as float array.
+            // Simpler: check if this function itself, when called, gets float array args.
+            Some(p.name.as_str())
+        })
+        .collect();
+
+    // is_float: body has float literals, OR it indexes an array param (which implies float elements)
+    let is_float = body_uses_float(&f.body.stmts)
+        || float_array_param_names.iter().any(|pname| {
+            // Check if this param is indexed anywhere in the body
+            param_is_indexed(pname, &f.body.stmts)
+        });
+
+    let returns_array = body_returns_array(&f.body.stmts);
+    let param_types: Vec<ValType> = f.params.iter().enumerate().map(|(i, _)| {
+        if array_params[i] {
+            if is_float { ValType::FloatArray } else { ValType::IntArray }
+        } else if is_float {
+            ValType::Float
+        } else {
+            ValType::Int
+        }
+    }).collect();
+    let ret_type = if returns_array {
+        if is_float { ValType::FloatArray } else { ValType::IntArray }
+    } else if is_float {
+        ValType::Float
+    } else {
+        ValType::Int
+    };
     (param_types, ret_type)
+}
+
+/// Returns true if `param_name` is used as an index target (arr[i]) anywhere in the stmts.
+fn param_is_indexed(param_name: &str, stmts: &[Stmt]) -> bool {
+    fn expr_indexed(name: &str, e: &Expr) -> bool {
+        match e {
+            Expr::Index { object, index, .. } => {
+                if let Expr::Ident(n, _) = object.as_ref() { if n == name { return true; } }
+                expr_indexed(name, object) || expr_indexed(name, index)
+            }
+            Expr::Binary { left, right, .. } => expr_indexed(name, left) || expr_indexed(name, right),
+            Expr::Unary { operand, .. } => expr_indexed(name, operand),
+            Expr::Call { args, .. } => args.iter().any(|a| expr_indexed(name, a)),
+            Expr::If { condition, then_block, else_block, .. } => {
+                expr_indexed(name, condition)
+                    || then_block.stmts.iter().any(|s| stmt_indexed(name, s))
+                    || else_block.as_ref().map_or(false, |b| b.stmts.iter().any(|s| stmt_indexed(name, s)))
+            }
+            Expr::Block(b) => b.stmts.iter().any(|s| stmt_indexed(name, s)),
+            _ => false,
+        }
+    }
+    fn stmt_indexed(name: &str, s: &Stmt) -> bool {
+        match s {
+            Stmt::Expr(e) => expr_indexed(name, e),
+            Stmt::Return { value, .. } => value.as_ref().map_or(false, |e| expr_indexed(name, e)),
+            Stmt::Let { value, .. } => expr_indexed(name, value),
+            Stmt::While { condition, body, .. } =>
+                expr_indexed(name, condition) || body.stmts.iter().any(|s| stmt_indexed(name, s)),
+            Stmt::For { iter, body, .. } =>
+                expr_indexed(name, iter) || body.stmts.iter().any(|s| stmt_indexed(name, s)),
+            Stmt::Break(_) | Stmt::Continue(_) => false,
+        }
+    }
+    stmts.iter().any(|s| stmt_indexed(param_name, s))
 }
 
 pub struct Compiler<'ctx> {
@@ -338,6 +527,7 @@ pub enum ValType {
     Unit,
     Str,
     IntArray,
+    FloatArray,
     Fn,
     Struct(String),
     Enum(String),
@@ -501,6 +691,7 @@ impl<'ctx> Compiler<'ctx> {
             ValType::Unit => self.i64_type().into(),
             ValType::Str => self.i8_ptr_type().into(),
             ValType::IntArray => self.array_struct_type().into(),
+            ValType::FloatArray => self.array_struct_type().into(),
             ValType::Fn => self.context.ptr_type(AddressSpace::default()).into(),
             ValType::Struct(name) => self.get_struct_llvm_type(name).into(),
             ValType::Enum(name) => self.get_enum_llvm_type(name).into(),
@@ -686,7 +877,7 @@ impl<'ctx> Compiler<'ctx> {
                     "printf_call",
                 ).unwrap();
             }
-            ValType::IntArray =>{
+            ValType::IntArray | ValType::FloatArray =>{
                 self.emit_show_array(val)?;
             }
             ValType::Fn => {
@@ -832,6 +1023,59 @@ impl<'ctx> Compiler<'ctx> {
             self.enum_layouts.insert("Result".to_string(), EnumLayout { variants, max_fields: 1 });
         }
 
+        // 1.5 pass: re-infer function signatures with cross-function array knowledge.
+        // After all functions are declared, re-run infer_fn_signature with the full
+        // known_array_fns map so that callers of array-taking functions get correct types.
+        // We may need multiple iterations to propagate through call chains.
+        for _iteration in 0..3 {
+            let known_array_fns: std::collections::HashMap<String, Vec<usize>> = self.fn_signatures
+                .iter()
+                .map(|(name, (params, _))| {
+                    let array_positions: Vec<usize> = params.iter().enumerate()
+                        .filter(|(_, ty)| matches!(ty, ValType::IntArray | ValType::FloatArray))
+                        .map(|(i, _)| i)
+                        .collect();
+                    (name.clone(), array_positions)
+                })
+                .collect();
+
+            let mut changed = false;
+            for item in program {
+                if let Item::Function(f) = item {
+                    let (new_params, new_ret) = infer_fn_signature(f, &known_array_fns);
+                    let old_sig = self.fn_signatures.get(&f.name).cloned()
+                        .unwrap_or((vec![], ValType::Int));
+                    if old_sig.0 != new_params || old_sig.1 != new_ret {
+                        // Signature changed — delete old declaration and re-declare
+                        if let Some(old_fn) = self.module.get_function(&f.name) {
+                            // Only safe to delete if no basic blocks (i.e., not yet compiled)
+                            if old_fn.get_first_basic_block().is_none() {
+                                unsafe { old_fn.delete(); }
+                            }
+                        }
+                        self.fn_signatures.insert(f.name.clone(), (new_params.clone(), new_ret.clone()));
+                        let arr_struct_ty = self.array_struct_type();
+                        let llvm_param_types: Vec<BasicMetadataTypeEnum<'ctx>> = new_params.iter().map(|ty| {
+                            match ty {
+                                ValType::Float => self.f64_type().into(),
+                                ValType::IntArray | ValType::FloatArray => arr_struct_ty.into(),
+                                _ => self.i64_type().into(),
+                            }
+                        }).collect();
+                        let fn_type = match &new_ret {
+                            ValType::Float => self.f64_type().fn_type(&llvm_param_types, false),
+                            ValType::FloatArray | ValType::IntArray => arr_struct_ty.fn_type(&llvm_param_types, false),
+                            _ => self.i64_type().fn_type(&llvm_param_types, false),
+                        };
+                        let fn_val = self.module.add_function(&f.name, fn_type, None);
+                        self.functions.insert(f.name.clone(), fn_val);
+                        changed = true;
+                    }
+                }
+            }
+            if !changed { break; }
+        }
+
         // Create main function
         let main_type = self.i32_type().fn_type(&[], false);
         let main_fn = self.module.add_function("main", main_type, None);
@@ -909,18 +1153,32 @@ impl<'ctx> Compiler<'ctx> {
     // ─── Declare function (forward declaration) ──────────────────────────
 
     fn declare_function(&mut self, f: &FnDecl) -> CgResult<FunctionValue<'ctx>> {
-        let (param_types, ret_type) = infer_fn_signature(f);
+        // Build the known_array_fns map from already-inferred signatures
+        let known_array_fns: std::collections::HashMap<String, Vec<usize>> = self.fn_signatures
+            .iter()
+            .map(|(name, (params, _))| {
+                let array_positions: Vec<usize> = params.iter().enumerate()
+                    .filter(|(_, ty)| matches!(ty, ValType::IntArray | ValType::FloatArray))
+                    .map(|(i, _)| i)
+                    .collect();
+                (name.clone(), array_positions)
+            })
+            .collect();
+        let (param_types, ret_type) = infer_fn_signature(f, &known_array_fns);
         self.fn_signatures.insert(f.name.clone(), (param_types.clone(), ret_type.clone()));
 
+        let arr_struct_ty = self.array_struct_type();
         let llvm_param_types: Vec<BasicMetadataTypeEnum<'ctx>> = param_types.iter().map(|ty| {
             match ty {
                 ValType::Float => self.f64_type().into(),
+                ValType::IntArray | ValType::FloatArray => arr_struct_ty.into(),
                 _ => self.i64_type().into(),
             }
         }).collect();
 
         let fn_type = match ret_type {
             ValType::Float => self.f64_type().fn_type(&llvm_param_types, false),
+            ValType::FloatArray | ValType::IntArray => arr_struct_ty.fn_type(&llvm_param_types, false),
             _ => self.i64_type().fn_type(&llvm_param_types, false),
         };
 
@@ -1018,8 +1276,9 @@ impl<'ctx> Compiler<'ctx> {
 
         for (i, param) in f.params.iter().enumerate() {
             let ptype = param_val_types.get(i).cloned().unwrap_or(ValType::Int);
-            let llvm_ty: BasicTypeEnum<'ctx> = match ptype {
+            let llvm_ty: BasicTypeEnum<'ctx> = match &ptype {
                 ValType::Float => self.f64_type().into(),
+                ValType::IntArray | ValType::FloatArray => self.array_struct_type().into(),
                 _ => self.i64_type().into(),
             };
             let alloca = self.create_entry_alloca(fn_val, &param.name, llvm_ty);
@@ -1363,7 +1622,8 @@ impl<'ctx> Compiler<'ctx> {
                 } else {
                     // for x in array_expr — iterate over array elements
                     let arr = self.compile_expr(iter)?;
-                    if arr.ty != ValType::IntArray {
+                    let is_float_arr = arr.ty == ValType::FloatArray;
+                    if arr.ty != ValType::IntArray && arr.ty != ValType::FloatArray {
                         return Err(cg_err("for loops in LLVM codegen only support range(n) and arrays"));
                     }
                     let arr_len = self.extract_array_len(&arr)?;
@@ -1373,10 +1633,17 @@ impl<'ctx> Compiler<'ctx> {
                     // Index variable (hidden)
                     let idx_alloca = self.create_entry_alloca(fn_val, "__for_idx", self.i64_type().into());
                     self.builder.build_store(idx_alloca, self.i64_type().const_int(0, false)).unwrap();
-                    // Loop variable (user-visible)
-                    let var_alloca = self.create_entry_alloca(fn_val, var, self.i64_type().into());
-                    self.builder.build_store(var_alloca, self.i64_type().const_int(0, false)).unwrap();
-                    self.declare_variable(var, var_alloca, ValType::Int);
+                    // Loop variable (user-visible) — type depends on array element type
+                    let (var_alloca, var_vtype) = if is_float_arr {
+                        let a = self.create_entry_alloca(fn_val, var, self.f64_type().into());
+                        self.builder.build_store(a, self.f64_type().const_float(0.0)).unwrap();
+                        (a, ValType::Float)
+                    } else {
+                        let a = self.create_entry_alloca(fn_val, var, self.i64_type().into());
+                        self.builder.build_store(a, self.i64_type().const_int(0, false)).unwrap();
+                        (a, ValType::Int)
+                    };
+                    self.declare_variable(var, var_alloca, var_vtype);
 
                     let loop_header = self.context.append_basic_block(fn_val, "for_arr_cond");
                     let loop_body = self.context.append_basic_block(fn_val, "for_arr_body");
@@ -1393,11 +1660,19 @@ impl<'ctx> Compiler<'ctx> {
                     self.builder.position_at_end(loop_body);
                     // Load arr[idx] into the loop variable
                     let idx = self.builder.build_load(i64_ty, idx_alloca, "idx").unwrap().into_int_value();
-                    let elem_ptr = unsafe {
-                        self.builder.build_gep(self.i64_type(), arr_data, &[idx], "for_elem_ptr").unwrap()
-                    };
-                    let elem = self.builder.build_load(self.i64_type(), elem_ptr, "for_elem").unwrap();
-                    self.builder.build_store(var_alloca, elem).unwrap();
+                    if is_float_arr {
+                        let elem_ptr = unsafe {
+                            self.builder.build_gep(self.f64_type(), arr_data, &[idx], "for_elem_ptr").unwrap()
+                        };
+                        let elem = self.builder.build_load(self.f64_type(), elem_ptr, "for_elem").unwrap();
+                        self.builder.build_store(var_alloca, elem).unwrap();
+                    } else {
+                        let elem_ptr = unsafe {
+                            self.builder.build_gep(self.i64_type(), arr_data, &[idx], "for_elem_ptr").unwrap()
+                        };
+                        let elem = self.builder.build_load(self.i64_type(), elem_ptr, "for_elem").unwrap();
+                        self.builder.build_store(var_alloca, elem).unwrap();
+                    }
 
                     let prev_exit = self.loop_exit;
                     let prev_header = self.loop_header;
@@ -1590,7 +1865,8 @@ impl<'ctx> Compiler<'ctx> {
                         self.builder.build_store(null_ptr, self.i8_type().const_int(0, false)).unwrap();
                         Ok(TypedValue { val: buf.into(), ty: ValType::Str })
                     }
-                    ValType::IntArray =>self.compile_array_index(obj, idx),
+                    ValType::IntArray => self.compile_array_index(obj, idx),
+                    ValType::FloatArray => self.compile_float_array_index(obj, idx),
                     _ =>Err(cg_err("indexing only supported on strings and arrays in LLVM codegen")),
                 }
             }
@@ -1871,22 +2147,55 @@ impl<'ctx> Compiler<'ctx> {
         let len = elements.len() as u64;
         let malloc = self.module.get_function("gc_alloc").unwrap();
 
-        // Allocate: malloc(len * 8)  (each i64 = 8 bytes)
+        if len == 0 {
+            // Empty array literal — default to FloatArray (common in ML code: let mut preds = [])
+            let byte_size = self.i64_type().const_int(0, false);
+            let data_ptr = self.builder.build_call(malloc, &[byte_size.into()], "arr_data")
+                .unwrap().try_as_basic_value().left().unwrap().into_pointer_value();
+            let arr_struct = self.array_struct_type();
+            let mut struct_val = arr_struct.get_undef();
+            struct_val = self.builder.build_insert_value(struct_val, self.i64_type().const_int(0, false), 0, "arr_len")
+                .unwrap().into_struct_value();
+            struct_val = self.builder.build_insert_value(struct_val, data_ptr, 1, "arr_ptr")
+                .unwrap().into_struct_value();
+            return Ok(TypedValue { val: struct_val.into(), ty: ValType::FloatArray });
+        }
+
+        // Compile all elements first to detect element type
+        let compiled: Vec<TypedValue<'ctx>> = elements.iter()
+            .map(|e| self.compile_expr(e))
+            .collect::<CgResult<_>>()?;
+
+        // Determine if this is a float array (any element is float)
+        let is_float = compiled.iter().any(|v| v.ty == ValType::Float);
+
+        // Allocate buffer: len * 8 bytes (both i64 and f64 are 8 bytes)
         let byte_size = self.i64_type().const_int(len * 8, false);
         let data_ptr = self.builder.build_call(malloc, &[byte_size.into()], "arr_data")
             .unwrap().try_as_basic_value().left().unwrap().into_pointer_value();
 
         // Store each element
-        for (i, elem) in elements.iter().enumerate() {
-            let val = self.compile_expr(elem)?;
-            if val.ty != ValType::Int {
-                return Err(cg_err("LLVM arrays currently only support integer elements"));
+        if is_float {
+            for (i, val) in compiled.iter().enumerate() {
+                // Promote int elements to float if needed
+                let fval = self.promote_to_float(val.clone());
+                let idx = self.i64_type().const_int(i as u64, false);
+                let elem_ptr = unsafe {
+                    self.builder.build_gep(self.f64_type(), data_ptr, &[idx], "elem_ptr").unwrap()
+                };
+                self.builder.build_store(elem_ptr, fval.val).unwrap();
             }
-            let idx = self.i64_type().const_int(i as u64, false);
-            let elem_ptr = unsafe {
-                self.builder.build_gep(self.i64_type(), data_ptr, &[idx], "elem_ptr").unwrap()
-            };
-            self.builder.build_store(elem_ptr, val.val).unwrap();
+        } else {
+            for (i, val) in compiled.iter().enumerate() {
+                if val.ty != ValType::Int {
+                    return Err(cg_err("LLVM arrays support integer and float elements only"));
+                }
+                let idx = self.i64_type().const_int(i as u64, false);
+                let elem_ptr = unsafe {
+                    self.builder.build_gep(self.i64_type(), data_ptr, &[idx], "elem_ptr").unwrap()
+                };
+                self.builder.build_store(elem_ptr, val.val).unwrap();
+            }
         }
 
         // Build the struct {i64, ptr}
@@ -1897,7 +2206,8 @@ impl<'ctx> Compiler<'ctx> {
         struct_val = self.builder.build_insert_value(struct_val, data_ptr, 1, "arr_ptr")
             .unwrap().into_struct_value();
 
-        Ok(TypedValue { val: struct_val.into(), ty: ValType::IntArray })
+        let arr_ty = if is_float { ValType::FloatArray } else { ValType::IntArray };
+        Ok(TypedValue { val: struct_val.into(), ty: arr_ty })
     }
 
     /// Extract the length field from an array struct
@@ -1916,7 +2226,7 @@ impl<'ctx> Compiler<'ctx> {
         Ok(ptr)
     }
 
-    /// Index into an array: arr[i] => i64
+    /// Index into an int array: arr[i] => i64
     fn compile_array_index(&mut self, arr: TypedValue<'ctx>, idx: TypedValue<'ctx>) -> CgResult<TypedValue<'ctx>> {
         let data_ptr = self.extract_array_data(&arr)?;
         let idx_val = idx.val.into_int_value();
@@ -1927,8 +2237,28 @@ impl<'ctx> Compiler<'ctx> {
         Ok(TypedValue { val: elem, ty: ValType::Int })
     }
 
-    /// Print an array as [1, 2, 3]
+    /// Index into a float array: arr[i] => f64
+    fn compile_float_array_index(&mut self, arr: TypedValue<'ctx>, idx: TypedValue<'ctx>) -> CgResult<TypedValue<'ctx>> {
+        let data_ptr = self.extract_array_data(&arr)?;
+        let idx_val = idx.val.into_int_value();
+        let elem_ptr = unsafe {
+            self.builder.build_gep(self.f64_type(), data_ptr, &[idx_val], "farr_elem_ptr").unwrap()
+        };
+        let elem = self.builder.build_load(self.f64_type(), elem_ptr, "farr_elem").unwrap();
+        Ok(TypedValue { val: elem, ty: ValType::Float })
+    }
+
+    /// Store a float value into a float array at index (used by push)
+    fn emit_float_array_store(&mut self, data_ptr: inkwell::values::PointerValue<'ctx>, idx: inkwell::values::IntValue<'ctx>, val: inkwell::values::FloatValue<'ctx>) {
+        let elem_ptr = unsafe {
+            self.builder.build_gep(self.f64_type(), data_ptr, &[idx], "fstore_ptr").unwrap()
+        };
+        self.builder.build_store(elem_ptr, val).unwrap();
+    }
+
+    /// Print an array as [1, 2, 3] or [1.0, 2.0, 3.0]
     fn emit_show_array(&mut self, arr: TypedValue<'ctx>) -> CgResult<()> {
+        let is_float = arr.ty == ValType::FloatArray;
         let printf = self.get_printf();
         let fn_val = self.current_fn.unwrap();
         let len = self.extract_array_len(&arr)?;
@@ -1963,14 +2293,22 @@ impl<'ctx> Compiler<'ctx> {
         let fmt_sep = self.builder.build_global_string_ptr(", ", "fmt_sep").unwrap();
         let fmt_empty = self.builder.build_global_string_ptr("", "fmt_empty").unwrap();
         let sep = self.builder.build_select(is_first, fmt_empty.as_pointer_value(), fmt_sep.as_pointer_value(), "sep").unwrap();
-        let fmt_sep_elem = self.builder.build_global_string_ptr("%s%lld", "fmt_sep_elem").unwrap();
 
-        let elem_ptr = unsafe {
-            self.builder.build_gep(self.i64_type(), data_ptr, &[i_val], "elem_ptr").unwrap()
-        };
-        let elem = self.builder.build_load(self.i64_type(), elem_ptr, "elem").unwrap();
-
-        self.builder.build_call(printf, &[fmt_sep_elem.as_pointer_value().into(), sep.into(), elem.into()], "p").unwrap();
+        if is_float {
+            let elem_ptr = unsafe {
+                self.builder.build_gep(self.f64_type(), data_ptr, &[i_val], "elem_ptr").unwrap()
+            };
+            let elem = self.builder.build_load(self.f64_type(), elem_ptr, "elem").unwrap();
+            let fmt_sep_elem = self.builder.build_global_string_ptr("%s%g", "fmt_sep_felem").unwrap();
+            self.builder.build_call(printf, &[fmt_sep_elem.as_pointer_value().into(), sep.into(), elem.into()], "p").unwrap();
+        } else {
+            let elem_ptr = unsafe {
+                self.builder.build_gep(self.i64_type(), data_ptr, &[i_val], "elem_ptr").unwrap()
+            };
+            let elem = self.builder.build_load(self.i64_type(), elem_ptr, "elem").unwrap();
+            let fmt_sep_elem = self.builder.build_global_string_ptr("%s%lld", "fmt_sep_elem").unwrap();
+            self.builder.build_call(printf, &[fmt_sep_elem.as_pointer_value().into(), sep.into(), elem.into()], "p").unwrap();
+        }
 
         // i++
         let next_i = self.builder.build_int_add(i_val, self.i64_type().const_int(1, false), "next_i").unwrap();
@@ -2018,7 +2356,12 @@ impl<'ctx> Compiler<'ctx> {
         struct_val = self.builder.build_insert_value(struct_val, new_data, 1, "arr_ptr")
             .unwrap().into_struct_value();
 
-        Ok(TypedValue { val: struct_val.into(), ty: ValType::IntArray })
+        let arr_ty = if lhs.ty == ValType::FloatArray || rhs.ty == ValType::FloatArray {
+            ValType::FloatArray
+        } else {
+            ValType::IntArray
+        };
+        Ok(TypedValue { val: struct_val.into(), ty: arr_ty })
     }
 
     // ─── Struct operations ─────────────────────────────────────────────
@@ -2156,7 +2499,7 @@ impl<'ctx> Compiler<'ctx> {
                 let cmp = self.builder.build_int_compare(IntPredicate::NE, len, zero, "str_truthy").unwrap();
                 Ok(cmp)
             }
-            ValType::IntArray => {
+            ValType::IntArray | ValType::FloatArray => {
                 // Non-empty array is truthy: len != 0
                 let len = self.extract_array_len(&val)?;
                 let zero = self.i64_type().const_int(0, false);
@@ -2437,7 +2780,7 @@ impl<'ctx> Compiler<'ctx> {
                             ).unwrap().try_as_basic_value().left().unwrap();
                             return Ok(TypedValue { val: len, ty: ValType::Int });
                         }
-                        ValType::IntArray => {
+                        ValType::IntArray | ValType::FloatArray => {
                             let len = self.extract_array_len(&val)?;
                             return Ok(TypedValue { val: len.into(), ty: ValType::Int });
                         }
@@ -2468,6 +2811,68 @@ impl<'ctx> Compiler<'ctx> {
                     if args.len() != 1 { return Err(cg_err("to_float() takes 1 argument")); }
                     let val = self.compile_expr(&args[0])?;
                     return Ok(self.promote_to_float(val));
+                }
+                "push" => {
+                    // push(arr, elem): reallocate buffer with len+1 elements, append elem
+                    // Mutates the array variable in-place by updating its alloca.
+                    if args.len() != 2 { return Err(cg_err("push() takes 2 arguments")); }
+                    // The first arg must be a variable (we need to update it)
+                    let arr_name = if let Expr::Ident(n, _) = &args[0] { n.clone() }
+                        else { return Err(cg_err("push() first argument must be a variable")); };
+                    let arr_tv = self.compile_expr(&args[0])?;
+                    let is_float = arr_tv.ty == ValType::FloatArray;
+                    let old_len = self.extract_array_len(&arr_tv)?;
+                    let old_data = self.extract_array_data(&arr_tv)?;
+
+                    // new_len = old_len + 1
+                    let new_len = self.builder.build_int_add(old_len, self.i64_type().const_int(1, false), "new_len").unwrap();
+                    // new_byte_size = new_len * 8
+                    let new_bytes = self.builder.build_int_mul(new_len, self.i64_type().const_int(8, false), "new_bytes").unwrap();
+
+                    let malloc = self.module.get_function("gc_alloc").unwrap();
+                    let new_data = self.builder.build_call(malloc, &[new_bytes.into()], "push_data")
+                        .unwrap().try_as_basic_value().left().unwrap().into_pointer_value();
+
+                    // memcpy old data into new buffer (old_len * 8 bytes)
+                    let memcpy = self.module.get_function("memcpy").unwrap();
+                    let old_bytes = self.builder.build_int_mul(old_len, self.i64_type().const_int(8, false), "old_bytes").unwrap();
+                    self.builder.build_call(memcpy, &[new_data.into(), old_data.into(), old_bytes.into()], "push_cpy").unwrap();
+
+                    // Store new element at index old_len
+                    let elem_tv = self.compile_expr(&args[1])?;
+                    if is_float {
+                        let fval = self.promote_to_float(elem_tv);
+                        self.emit_float_array_store(new_data, old_len, fval.val.into_float_value());
+                    } else {
+                        let elem_ptr = unsafe {
+                            self.builder.build_gep(self.i64_type(), new_data, &[old_len], "push_slot").unwrap()
+                        };
+                        self.builder.build_store(elem_ptr, elem_tv.val).unwrap();
+                    }
+
+                    // Build updated array struct
+                    let arr_struct = self.array_struct_type();
+                    let mut new_struct = arr_struct.get_undef();
+                    new_struct = self.builder.build_insert_value(new_struct, new_len, 0, "push_len")
+                        .unwrap().into_struct_value();
+                    new_struct = self.builder.build_insert_value(new_struct, new_data, 1, "push_ptr")
+                        .unwrap().into_struct_value();
+
+                    let new_arr_ty = if is_float { ValType::FloatArray } else { ValType::IntArray };
+                    let new_tv = TypedValue { val: new_struct.into(), ty: new_arr_ty };
+
+                    // Write back to the variable's alloca
+                    let (ptr, _) = self.lookup_variable(&arr_name)
+                        .ok_or_else(|| cg_err(format!("push: undefined variable '{}'", arr_name)))?;
+                    self.builder.build_store(ptr, new_tv.val).unwrap();
+                    // Update the type in scope
+                    for scope in self.variables.iter_mut().rev() {
+                        if scope.contains_key(&arr_name) {
+                            scope.insert(arr_name.clone(), (ptr, new_tv.ty.clone()));
+                            break;
+                        }
+                    }
+                    return Ok(TypedValue { val: self.i64_type().const_int(0, false).into(), ty: ValType::Unit });
                 }
                 _ =>{}
             }
@@ -2514,9 +2919,27 @@ impl<'ctx> Compiler<'ctx> {
                 .or_else(|| self.module.get_function(name))
                 .ok_or_else(|| cg_err(format!("undefined function: {}", name)))?;
 
-            let compiled_args: Vec<BasicMetadataValueEnum<'ctx>> = args.iter()
-                .map(|a| self.compile_expr(a).map(|v| v.val.into()))
-                .collect::<CgResult<_>>()?;
+            // Get expected param types from signature (for coercion)
+            let expected_param_types: Vec<ValType> = self.fn_signatures.get(name)
+                .map(|(pt, _)| pt.clone())
+                .unwrap_or_default();
+
+            let mut compiled_args: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
+            for (i, arg_expr) in args.iter().enumerate() {
+                let arg_tv = self.compile_expr(arg_expr)?;
+                let expected = expected_param_types.get(i);
+                // Coerce: if function expects float but we have int, promote
+                // If function expects FloatArray but we have IntArray (or vice versa), pass as-is (same struct layout)
+                let final_val = match expected {
+                    Some(ValType::Float) => self.promote_to_float(arg_tv).val,
+                    Some(ValType::FloatArray) | Some(ValType::IntArray) => {
+                        // Both share the same {i64, ptr} struct layout — pass directly
+                        arg_tv.val
+                    }
+                    _ => arg_tv.val,
+                };
+                compiled_args.push(final_val.into());
+            }
 
             let call = self.builder.build_call(fn_val, &compiled_args, &format!("{}_call", name)).unwrap();
             let ret_type = self.fn_signatures.get(name)

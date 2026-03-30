@@ -4,6 +4,62 @@ This file records architectural and language design decisions with rationale. Ne
 
 ---
 
+## 2026-03-28: LLVM codegen — float array support and push() builtin
+
+**Decision:** Extend LLVM codegen to fully support `float` arrays and the `push()` builtin, enabling the linear regression demo to compile to native code and run ~4.5x faster than Python.
+
+**Changes made:**
+
+1. **New `ValType::FloatArray`** — separate type tag for `{i64 len, double* data}` arrays. Same LLVM struct layout as `IntArray` (`{i64, ptr}`) but elements are stored/loaded as `f64` (8 bytes) rather than `i64`. Allows correct GEP offsets and load/store instructions.
+
+2. **`compile_array_literal` now detects element type** — compiles all elements first, then if any is `Float` the array is allocated as `FloatArray`. Int elements are promoted to float automatically. Empty `[]` literals default to `FloatArray` (the common ML pattern: `let mut preds = []`).
+
+3. **`compile_float_array_index`** — new method that uses `f64_type()` for GEP and load, returning `ValType::Float`.
+
+4. **`push()` builtin in LLVM codegen** — `gc_alloc(new_len * 8)`, `memcpy` old data, store new element, rebuild struct, write back to the variable's alloca. Works for both `IntArray` and `FloatArray`. This was the critical missing piece for the ML training-loop pattern.
+
+5. **`for x in float_array`** — loop variable allocated as `f64`, element loaded with `f64_type()` GEP.
+
+6. **`emit_show_array` handles `FloatArray`** — uses `%g` printf format for float elements.
+
+7. **Two-pass signature inference with cross-function array propagation** — `infer_fn_signature` now runs in up to 3 iterations after all functions are declared. Each iteration builds a `known_array_fns` map (function → list of array-typed param indices) so that callers of array-taking functions get their params inferred as arrays too. This is what makes `grad_w(w, b, x_data, y_data)` correctly infer `x_data` and `y_data` as `FloatArray` even though they aren't directly indexed in `grad_w`'s body.
+
+8. **`param_is_indexed` helper** — detects if a param is directly indexed in the body (`arr[i]`), used to infer that the body produces float values when an array param is indexed (e.g. `predict` uses `x_data[i]` in arithmetic).
+
+9. **`body_returns_array` helper** — detects functions that return arrays by checking for `push()` calls in the body or array literal returns.
+
+10. **`compile_call` type-aware argument coercion** — when calling a function with known param types, float promotion and array pass-through are handled correctly.
+
+**Performance result:** Linear regression (950 epochs, finite-difference gradients, 10 data points) now compiles and runs in ~9ms (avg over 20 runs), vs ~41ms for equivalent pure Python. DSL is **~4.5x faster than Python** on this benchmark.
+
+**Test count: 426 passing (all pass, no regressions).**
+
+---
+
+## 2026-03-28: Demo suite fixes — parser, sema, and codegen corrections
+
+**Decision:** Fix six bugs discovered when running the `demo/` suite end-to-end.
+
+**Changes made:**
+
+1. **Sema: allow `let` to shadow builtin names.** `let pi = 3.14159` previously produced "pi is already defined in this scope" because builtins were registered in scope[0] and top-level `let` wrote to the same scope. Fix: in `analyze_stmt(Stmt::Let)`, skip the duplicate-declaration error when the existing symbol is `SymbolKind::Builtin`. Users can now shadow any builtin with a local variable.
+
+2. **Type inferencer: multi-arity builtin handling for `range` and `push`.** `range(1, 11)` failed type-check because the registered signature was 1-arg. A new `multi_arity_builtins` list skips arity unification but still propagates type information by partially unifying the known args against the registered signature. This preserves `range` → `Array(Int)` and `push` → `Array(T)` return types.
+
+3. **Parser: qualified enum patterns (`Shape::Circle(r)`).** Match arm patterns like `Shape::Circle(r)` failed with "expected Arrow, found ColonColon". `parse_pattern` now handles `Ident :: Ident (fields...)` by consuming the `::` and variant name, then parsing fields.
+
+4. **Demo fix: `reduce` argument order.** `reduce(nums, fn, 0)` is incorrect — the runtime expects `(array, initial, function)`. Demo 03 corrected to `reduce(nums, 0, fn(acc, x) -> acc + x)`.
+
+5. **Demo fix: `if`-without-`else` causes type error at call site.** `if cond { panic(...) }` with no `else` branch has type `unit`. If the next statement starts with `(`, the parser extends the expression as a call (`unit(next_expr)`). Fix: add `else` branch in `percentage()` in demo 05.
+
+6. **Parser: newline-sensitive function call parsing.** The root cause of bug #5: `parse_postfix` would treat any `(` token after an expression as a call, even across newlines. Fix: in `parse_postfix`, only parse `LParen` as a call if it's on the same line as the previously consumed token (`prev_token.span.line == lparen.span.line`). This prevents `val\n(expr)` from being misread as `val(expr)`.
+
+7. **Codegen: `push(arr, val)` now mutates in-place.** `push` is a pure function (returns new array) but the common pattern `push(preds, val)` discarded the result. When `push(ident, val)` is called and the first arg is a named variable, the interpreter now calls `env_update` to update that variable in the environment. `push` still returns the new array for functional use.
+
+**Test count: 354 (unchanged — all pre-existing tests pass).**
+
+---
+
 ## 2026-03-27: v1.5.0 Standard Library Packages — design choices
 
 **Decision:** Add six new standard library packages (`core.random`, `core.io`, `core.stats` advanced, `core.regex`, `core.crypto`, `core.text`) targeting the most common day-to-day DS/ML pain points that competing languages handle poorly.
