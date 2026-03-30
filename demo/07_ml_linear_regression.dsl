@@ -62,7 +62,7 @@ fn grad_b(w, b, x_data, y_data) {
 
 # ── Training loop ──
 let lr           = 0.01
-let epochs       = 500
+let epochs       = 1000
 let log_interval = 100
 
 let mut w = 0.0   # initial weight

@@ -7,6 +7,21 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [Unreleased] — v1.5.2 LLVM Float Array Codegen
+
+### Added
+
+- **Float arrays in LLVM compiled mode** — `[1.0, 2.0, 3.0]` and `let mut preds = []` with `push()` now compile to native code. Previously LLVM codegen only supported integer arrays.
+- **`push()` builtin in LLVM codegen** — `push(arr, val)` now works in compiled mode. Reallocates the buffer, copies old data, appends the new element, and updates the variable in-place.
+- **`for x in float_array`** — iterating over a float array in a `for` loop now works in compiled mode; the loop variable gets type `float`.
+- **Cross-function array type inference** — the LLVM compiler now runs up to 3 passes of function signature inference so that functions whose array parameters are only used by passing them to other array-taking functions (e.g. `grad_w` passing `x_data` to `predict`) get correct `FloatArray` types.
+
+### Performance
+
+- **Linear regression 4.5× faster than Python** — the `demo/07_ml_linear_regression.dsl` script now compiles to a native binary that runs in ~9ms average, vs ~41ms for equivalent pure-Python code. Previously this script could not compile at all due to missing array support.
+
+---
+
 ## [Unreleased] — v1.5.1 Bug Fixes
 
 ### Fixed

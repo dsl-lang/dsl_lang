@@ -4,6 +4,38 @@ This file records architectural and language design decisions with rationale. Ne
 
 ---
 
+## 2026-03-28: LLVM codegen — float array support and push() builtin
+
+**Decision:** Extend LLVM codegen to fully support `float` arrays and the `push()` builtin, enabling the linear regression demo to compile to native code and run ~4.5x faster than Python.
+
+**Changes made:**
+
+1. **New `ValType::FloatArray`** — separate type tag for `{i64 len, double* data}` arrays. Same LLVM struct layout as `IntArray` (`{i64, ptr}`) but elements are stored/loaded as `f64` (8 bytes) rather than `i64`. Allows correct GEP offsets and load/store instructions.
+
+2. **`compile_array_literal` now detects element type** — compiles all elements first, then if any is `Float` the array is allocated as `FloatArray`. Int elements are promoted to float automatically. Empty `[]` literals default to `FloatArray` (the common ML pattern: `let mut preds = []`).
+
+3. **`compile_float_array_index`** — new method that uses `f64_type()` for GEP and load, returning `ValType::Float`.
+
+4. **`push()` builtin in LLVM codegen** — `gc_alloc(new_len * 8)`, `memcpy` old data, store new element, rebuild struct, write back to the variable's alloca. Works for both `IntArray` and `FloatArray`. This was the critical missing piece for the ML training-loop pattern.
+
+5. **`for x in float_array`** — loop variable allocated as `f64`, element loaded with `f64_type()` GEP.
+
+6. **`emit_show_array` handles `FloatArray`** — uses `%g` printf format for float elements.
+
+7. **Two-pass signature inference with cross-function array propagation** — `infer_fn_signature` now runs in up to 3 iterations after all functions are declared. Each iteration builds a `known_array_fns` map (function → list of array-typed param indices) so that callers of array-taking functions get their params inferred as arrays too. This is what makes `grad_w(w, b, x_data, y_data)` correctly infer `x_data` and `y_data` as `FloatArray` even though they aren't directly indexed in `grad_w`'s body.
+
+8. **`param_is_indexed` helper** — detects if a param is directly indexed in the body (`arr[i]`), used to infer that the body produces float values when an array param is indexed (e.g. `predict` uses `x_data[i]` in arithmetic).
+
+9. **`body_returns_array` helper** — detects functions that return arrays by checking for `push()` calls in the body or array literal returns.
+
+10. **`compile_call` type-aware argument coercion** — when calling a function with known param types, float promotion and array pass-through are handled correctly.
+
+**Performance result:** Linear regression (950 epochs, finite-difference gradients, 10 data points) now compiles and runs in ~9ms (avg over 20 runs), vs ~41ms for equivalent pure Python. DSL is **~4.5x faster than Python** on this benchmark.
+
+**Test count: 426 passing (all pass, no regressions).**
+
+---
+
 ## 2026-03-28: Demo suite fixes — parser, sema, and codegen corrections
 
 **Decision:** Fix six bugs discovered when running the `demo/` suite end-to-end.
