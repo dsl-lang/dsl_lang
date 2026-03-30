@@ -66,7 +66,7 @@ We are building **DSL-Lang**, a new programming language from scratch, designed 
 
 ---
 
-## Current Status (as of 2026-03-27, updated for v1.5.0)
+## Current Status (as of 2026-03-30, updated for v1.6.0)
 
 ### What's implemented
 
@@ -139,7 +139,7 @@ We are building **DSL-Lang**, a new programming language from scratch, designed 
 - **`core.crypto` builtins**: `sha256`, `sha512`, `md5`, `base64_encode`, `base64_decode`, `hex_encode`, `hex_decode`, `uuid_v4`
 - **`core.text` builtins**: `text_tokenize`, `text_tokenize_sentences`, `text_normalize`, `text_remove_stopwords`, `text_stem`, `text_ngrams`, `text_bag_of_words`, `text_tfidf`, `text_edit_distance`, `text_cosine_similarity`, `text_jaccard`
 
-### Test count: 354 passing (interpreter suite) / 354 total across all modules (v1.5.0)
+### Test count: 381 passing (interpreter suite) / 381 total across all modules (v1.6.0)
 
 ---
 
@@ -232,6 +232,9 @@ Build order (completed phases marked):
 | `core.regex` | RE2-compatible match/search/replace/split/groups (linear time) — **Done** |
 | `core.crypto` | SHA-256/512, MD5, base64, hex, UUID v4 (pure Rust) — **Done** |
 | `core.text` | tokenize, n-grams, TF-IDF tensor, Porter stemmer, edit distance, cosine/Jaccard — **Done** |
+| `core.linalg` (extended) | LU, QR, SVD, solve, det, inv, norm, eig_symmetric (v1.6.0) — **Done** |
+| `core.signal` | FFT, IFFT, magnitude, freqs, convolve, correlate, window functions, spectrogram (v1.6.0) — **Done** |
+| `core.graph` | BFS, DFS, Dijkstra, topo sort, PageRank, connected components (v1.6.0) — **Done** |
 
 ---
 
@@ -342,6 +345,7 @@ Run individual benchmarks with:
 21. ~~**`core.nn` and `core.optim` (v1.3.0)**~~ — Done. `relu`, `leaky_relu`, `sigmoid`, `tanh_act`, `softmax`, `linear`, `mse_loss`, `cross_entropy`, `dropout`, `batch_norm` in `core.nn`; `sgd_step`, `adam_init`, `adam_step`, `clip_grad`, `l2_reg` in `core.optim`. Parser fix: `tensor`/`grad` as contextual keywords (usable as variable names). 21 new tests (296 interpreter suite). See `examples/nn_demo.dsl` and `examples/optim_demo.dsl`. **Completes v1.3.0.**
 22. ~~**General-purpose standard library packages (v1.4.0)**~~ — Done (branch: `feature/v1.4.0-stdlib-packages`). Four new core packages: `core.math` (34 builtins — trig, logs, roots, rounding, integer math, constants), `core.string` (26 builtins — split/join, case, search, padding, bytes), `core.datetime` (21 builtins — parse, format, arithmetic, components, calendar utils), `core.collections` (26 builtins — counter, group_by, zip, flatten, dict, chunk, windows, sorted_by_key, min/max_by, etc.). No new crate dependencies — datetime uses pure Rust integer math (Howard Hinnant civil algorithm). All passes updated (sema, type inference). 4 new demo files. All 296 tests pass. **Completes v1.4.0.**
 23. ~~**DS/ML essentials standard library (v1.5.0)**~~ — Done (branch: `feature/v1.5.0-stdlib-packages`). Six new packages: `core.random` (seeded Xorshift64 PRNG, 10 builtins — solves ML reproducibility, one `random_seed(n)` seeds everything), `core.io` (file system + path + env, 20 builtins — pure `std::fs`/`std::path`, zero new crate deps), `core.stats` advanced (11 new builtins — percentile, IQR, mode, skewness, kurtosis, correlation, covariance, Welch t-tests, bootstrap CI), `core.regex` (7 builtins — RE2-compatible linear-time matching via `regex` crate), `core.crypto` (8 builtins — SHA-256/512, MD5, base64, hex, UUID v4, pure Rust no external C), `core.text` (11 builtins — tokenization, n-grams, bag-of-words, TF-IDF returning native tensors, Porter stemmer, edit distance, cosine/Jaccard similarity; first NLP primitives in a compiled language stdlib). All passes updated (sema, type inference). 6 new demo files. 58 new tests. **354 total tests pass. Completes v1.5.0.**
+24. ~~**Advanced math, signal processing, graph algorithms (v1.6.0)**~~ — Done (branch: `feature/v1.6.0-stdlib-packages`). Three new packages: `core.linalg` extended (9 new builtins — LU, QR, SVD, solve, det, inv, norm, eig_symmetric; pure Rust Jacobi iteration; fills the compile-time shape-checking claim with real ops), `core.signal` (10 builtins — Cooley-Tukey radix-2 FFT, IFFT, magnitude, freqs, convolve, correlate, Hann/Hamming/Blackman windows, STFT spectrogram; first signal processing in a compiled language stdlib), `core.graph` (16 builtins — graph_new/add_node/add_edge, BFS, DFS, Dijkstra shortest path, Kahn topological sort, connected components, PageRank; immutable-update style, zero deps). All passes updated (sema, type inference, register_builtins). Zero new Cargo dependencies. 27 new tests. **381 total tests pass. Completes v1.6.0.**
 
 ---
 

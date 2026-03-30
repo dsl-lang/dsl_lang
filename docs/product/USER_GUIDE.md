@@ -1,7 +1,7 @@
 # DSL-Lang User Guide
 
-**Version:** 0.1.0
-**Last updated:** 2026-03-23
+**Version:** 1.6.0
+**Last updated:** 2026-03-30
 
 ---
 
@@ -1574,3 +1574,170 @@ train_model(
 ```
 
 > **Note:** Positional and named arguments cannot be mixed in the same call.
+
+---
+
+## 22. Linear Algebra (`core.linalg` extended — v1.6.0)
+
+Import with `import "core.linalg"`. All operations are pure Rust — no BLAS/LAPACK system dependency required.
+
+### Decompositions
+
+```dsl
+import "core.linalg"
+
+# LU decomposition — square matrices
+let A = tensor([2.0, 1.0, 4.0, 3.0], [2, 2])
+let lu = lu_decomp(A)        # [L, U]
+let L = lu[0]
+let U = lu[1]
+
+# QR decomposition — rectangular matrices supported
+let B = tensor([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [3, 2])
+let qr = qr_decomp(B)        # [Q, R]
+
+# SVD — thin decomposition
+let svd_result = svd(B)      # [U, S, Vt]  (S is 1-D tensor of singular values)
+```
+
+### Solvers and Properties
+
+```dsl
+# Solve Ax = b
+let A = tensor([2.0, 1.0, 1.0, 3.0], [2, 2])
+let b = tensor([5.0, 10.0])
+let x = solve(A, b)          # tensor([1.0, 3.0])
+
+# Determinant and inverse
+let d = det(A)
+let A_inv = inv(A)
+
+# Norms
+let v = tensor([3.0, 4.0])
+show(norm(v))                 # 5.0
+show(norm_fro(eye(3)))        # sqrt(3)
+```
+
+### Eigendecomposition
+
+```dsl
+# Symmetric matrices only
+let M = tensor([2.0, 1.0, 1.0, 2.0], [2, 2])
+let eig = eig_symmetric(M)   # [eigenvalues, eigenvectors]
+let vals = eig[0]             # tensor([1.0, 3.0]) (sorted ascending)
+```
+
+---
+
+## 23. Signal Processing (`core.signal` — v1.6.0)
+
+Import with `import "core.signal"`. DSL-Lang is the only language with signal processing in the base compiled stdlib — no `scipy` or `DSP.jl` install required.
+
+### FFT and Frequency Analysis
+
+```dsl
+import "core.signal"
+
+# Forward FFT — returns [real, imaginary] tensors
+let signal = arange(8)
+let freq = fft(signal)
+let re = freq[0]
+let im = freq[1]
+
+# Magnitude spectrum
+let mag = fft_magnitude(signal)
+
+# Frequency bin values (8 samples at 1000 Hz)
+let freqs = fft_freqs(8, 1000.0)
+
+# Round-trip: IFFT(FFT(x)) ≈ x
+let recovered = ifft(fft(signal))
+```
+
+### Convolution and Correlation
+
+```dsl
+# 1-D full convolution
+let out = convolve(tensor([1.0, 1.0, 1.0]), tensor([1.0, 2.0]))
+# → tensor([1.0, 3.0, 3.0, 2.0])
+
+# Cross-correlation
+let corr = correlate(tensor([1.0, 2.0, 3.0]), tensor([0.0, 1.0, 0.5]))
+```
+
+### Window Functions and Spectrogram
+
+```dsl
+# Generate window functions
+let w_hann    = window_hann(256)
+let w_hamming = window_hamming(256)
+let w_black   = window_blackman(256)
+
+# Spectrogram: spectrogram(signal) or spectrogram(signal, window_size, hop_size)
+let audio = random_normal_tensor([16000], 0.0, 1.0)   # 1 second at 16 kHz
+let spec = spectrogram(audio, 512, 128)               # shape: [n_frames, n_freqs]
+show(tensor_shape(spec))
+```
+
+---
+
+## 24. Graph Algorithms (`core.graph` — v1.6.0)
+
+Import with `import "core.graph"`. Graphs are immutable-update style — all operations return a new graph.
+
+### Building Graphs
+
+```dsl
+import "core.graph"
+
+# Create and populate a directed graph
+let g = graph_new()
+let g = graph_add_edge(g, "a", "b")
+let g = graph_add_edge(g, "a", "c")
+let g = graph_add_edge(g, "b", "d")
+let g = graph_add_edge(g, "c", "d")
+
+show(graph_node_count(g))    # 4
+show(graph_edge_count(g))    # 4
+show(graph_has_edge(g, "a", "b"))  # true
+```
+
+### Traversal
+
+```dsl
+# BFS — returns nodes in visit order
+let bfs_order = graph_bfs(g, "a")   # ["a", "b", "c", "d"]
+
+# DFS
+let dfs_order = graph_dfs(g, "a")
+```
+
+### Shortest Path and Topology
+
+```dsl
+# Dijkstra's algorithm (all edges have weight 1.0 by default)
+let result = graph_shortest_path(g, "a", "d")
+let path = result[0]         # ["a", "b", "d"]
+let dist = result[1]         # 2.0
+
+# Topological sort (errors if there is a cycle)
+let topo = graph_topo_sort(g)
+
+# Connected components (treats edges as undirected)
+let components = graph_connected_components(g)
+show(len(components))        # 1 (all connected)
+```
+
+### PageRank
+
+```dsl
+# Default damping = 0.85, 100 iterations
+let ranks = graph_page_rank(g)
+# Returns [[node_id, rank], ...] pairs
+for pair in ranks {
+    show("{pair[0]}: {pair[1]}")
+}
+
+# Custom damping factor
+let ranks2 = graph_page_rank(g, 0.9)
+```

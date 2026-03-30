@@ -7,6 +7,54 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [Unreleased] — v1.6.0 Advanced Math, Signal Processing, and Graph Algorithms
+
+### Added
+
+**`core.linalg` extended (9 new builtins)** — fills the compile-time shape-checking story with real linear algebra operations:
+- `lu_decomp(A)` → `[L, U]` — LU decomposition (Doolittle algorithm)
+- `qr_decomp(A)` → `[Q, R]` — QR decomposition (modified Gram-Schmidt, rectangular matrices)
+- `svd(A)` → `[U, S, Vt]` — thin Singular Value Decomposition (Jacobi iteration)
+- `solve(A, b)` → `x` — solve linear system Ax=b (Gaussian elimination + partial pivoting)
+- `det(A)` → float — matrix determinant
+- `inv(A)` → tensor — matrix inverse (Gauss-Jordan)
+- `norm(x)` → float — Euclidean / Frobenius norm
+- `norm_fro(A)` → float — explicit Frobenius norm
+- `eig_symmetric(A)` → `[eigenvalues, eigenvectors]` — eigendecomposition (real symmetric matrices, Jacobi iteration)
+
+**`core.signal` (10 builtins)** — first compiled-stdlib signal processing package; no Python/Julia/R equivalent ships without a separate install:
+- `fft(signal)` → `[re_tensor, im_tensor]` — Cooley-Tukey radix-2 DIT FFT (zero-pads to next power of 2)
+- `ifft([re, im])` → tensor — inverse FFT, normalized
+- `fft_magnitude(signal)` → tensor — magnitude spectrum in one call
+- `fft_freqs(n, sample_rate)` → tensor — frequency bin values
+- `convolve(a, b)` → tensor — 1-D full discrete convolution
+- `correlate(a, b)` → tensor — 1-D cross-correlation
+- `window_hann(n)` → tensor — Hann window
+- `window_hamming(n)` → tensor — Hamming window
+- `window_blackman(n)` → tensor — Blackman window
+- `spectrogram(signal, window_size?, hop_size?)` → tensor — STFT magnitude spectrogram (2-D output)
+
+**`core.graph` (16 builtins)** — graph algorithms as a stdlib primitive; no `networkx` import required:
+- `graph_new()` — create empty directed graph
+- `graph_add_node(g, id)` / `graph_add_edge(g, from, to)` — structural operations
+- `graph_nodes(g)` / `graph_edges(g)` / `graph_neighbors(g, node)` — accessors
+- `graph_has_node(g, id)` / `graph_has_edge(g, from, to)` — membership tests
+- `graph_node_count(g)` / `graph_edge_count(g)` — counts
+- `graph_bfs(g, start)` / `graph_dfs(g, start)` — traversal orders
+- `graph_shortest_path(g, from, to)` → `[path, distance]` — Dijkstra's algorithm
+- `graph_topo_sort(g)` — Kahn's topological sort; errors on cycles
+- `graph_connected_components(g)` — undirected connected components via BFS
+- `graph_page_rank(g, damping?)` — PageRank (100-step power iteration, default damping=0.85)
+
+### Implementation notes
+- All three packages are **pure Rust** with **zero new Cargo dependencies**
+- `core.linalg`: `jacobi_eigen()` helper shared between `svd` and `eig_symmetric`
+- `core.signal`: `fft_inplace()` Cooley-Tukey implementation; `next_pow2()` helper
+- `core.graph`: immutable-update style; graphs are `Value::Struct { "Graph", {nodes, edges} }`
+- **Test count:** 381 passing (up from 354)
+
+---
+
 ## [Unreleased] — v1.5.2 LLVM Float Array Codegen
 
 ### Added

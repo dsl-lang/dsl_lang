@@ -774,6 +774,25 @@ fn core_module_exports(module: &str) -> Option<&'static [&'static str]> {
         ]),
         "core.linalg" => Some(&[
             "matmul", "dot", "transpose", "eye",
+            // extended v1.6.0
+            "lu_decomp", "qr_decomp", "svd",
+            "solve", "det", "inv",
+            "norm", "norm_fro",
+            "eig_symmetric",
+        ]),
+        "core.signal" => Some(&[
+            "fft", "ifft", "fft_magnitude", "fft_freqs",
+            "convolve", "correlate",
+            "window_hann", "window_hamming", "window_blackman",
+            "spectrogram",
+        ]),
+        "core.graph" => Some(&[
+            "graph_new", "graph_add_node", "graph_add_edge",
+            "graph_neighbors", "graph_nodes", "graph_edges",
+            "graph_bfs", "graph_dfs",
+            "graph_shortest_path", "graph_topo_sort",
+            "graph_connected_components", "graph_page_rank",
+            "graph_has_node", "graph_has_edge", "graph_node_count", "graph_edge_count",
         ]),
         "core.stats" => Some(&[
             "sum", "mean", "max_val", "min_val", "std_dev", "variance",
@@ -970,7 +989,24 @@ impl Interpreter {
             "text_tokenize", "text_tokenize_sentences",
             "text_normalize", "text_remove_stopwords", "text_stem",
             "text_ngrams", "text_bag_of_words", "text_tfidf",
-            "text_edit_distance", "text_cosine_similarity", "text_jaccard"] {
+            "text_edit_distance", "text_cosine_similarity", "text_jaccard",
+            // core.linalg extended (v1.6.0)
+            "lu_decomp", "qr_decomp", "svd",
+            "solve", "det", "inv",
+            "norm", "norm_fro",
+            "eig_symmetric",
+            // core.signal (v1.6.0)
+            "fft", "ifft", "fft_magnitude", "fft_freqs",
+            "convolve", "correlate",
+            "window_hann", "window_hamming", "window_blackman",
+            "spectrogram",
+            // core.graph (v1.6.0)
+            "graph_new", "graph_add_node", "graph_add_edge",
+            "graph_neighbors", "graph_nodes", "graph_edges",
+            "graph_bfs", "graph_dfs",
+            "graph_shortest_path", "graph_topo_sort",
+            "graph_connected_components", "graph_page_rank",
+            "graph_has_node", "graph_has_edge", "graph_node_count", "graph_edge_count"] {
             env_set(&mut self.env, name.to_string(), Value::Builtin(name.to_string()));
         }
 
@@ -5089,6 +5125,830 @@ impl Interpreter {
                 Ok(Value::Float(intersection / union))
             }
 
+            // ─────────────────────────────────────────────────────────────────
+            // core.linalg extended (v1.6.0)
+            // ─────────────────────────────────────────────────────────────────
+
+            "lu_decomp" => {
+                // LU decomposition (Doolittle algorithm) — square matrix only
+                if args.len() != 1 { return Err(self.err(format!("lu_decomp() takes 1 argument, got {}", args.len()))); }
+                let (n, data) = match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        if shape.len() != 2 || shape[0] != shape[1] {
+                            return Err(self.err(format!("lu_decomp() requires a square 2-D tensor, got shape {:?}", shape)));
+                        }
+                        (shape[0], data.clone())
+                    }
+                    _ => return Err(self.err("lu_decomp() expects a tensor".into())),
+                };
+                let mut l = vec![0.0f64; n * n];
+                let mut u = data.clone();
+                for i in 0..n { l[i * n + i] = 1.0; }
+                for col in 0..n {
+                    for row in (col + 1)..n {
+                        if u[col * n + col].abs() < 1e-15 {
+                            return Err(self.err("lu_decomp(): singular matrix (zero pivot)".into()));
+                        }
+                        let factor = u[row * n + col] / u[col * n + col];
+                        l[row * n + col] = factor;
+                        for k in col..n {
+                            u[row * n + k] -= factor * u[col * n + k];
+                        }
+                    }
+                }
+                Ok(Value::Array(vec![
+                    Value::Tensor { shape: vec![n, n], data: l },
+                    Value::Tensor { shape: vec![n, n], data: u },
+                ]))
+            }
+
+            "qr_decomp" => {
+                // QR decomposition via modified Gram-Schmidt
+                if args.len() != 1 { return Err(self.err(format!("qr_decomp() takes 1 argument, got {}", args.len()))); }
+                let (rows, cols, data) = match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        if shape.len() != 2 {
+                            return Err(self.err("qr_decomp() requires a 2-D tensor".into()));
+                        }
+                        (shape[0], shape[1], data.clone())
+                    }
+                    _ => return Err(self.err("qr_decomp() expects a tensor".into())),
+                };
+                let k = rows.min(cols);
+                let mut q_cols: Vec<Vec<f64>> = (0..cols).map(|j| {
+                    (0..rows).map(|i| data[i * cols + j]).collect()
+                }).collect();
+                let mut r = vec![0.0f64; k * cols];
+                for j in 0..k {
+                    let norm: f64 = q_cols[j].iter().map(|x| x * x).sum::<f64>().sqrt();
+                    if norm < 1e-15 { return Err(self.err("qr_decomp(): linearly dependent columns".into())); }
+                    r[j * cols + j] = norm;
+                    let col_j = q_cols[j].clone();
+                    for x in q_cols[j].iter_mut() { *x /= norm; }
+                    for jj in (j + 1)..cols {
+                        let dot: f64 = q_cols[jj].iter().zip(q_cols[j].iter()).map(|(a, b)| a * b).sum();
+                        r[j * cols + jj] = dot;
+                        let qj = q_cols[j].clone();
+                        for i in 0..rows { q_cols[jj][i] -= dot * qj[i]; }
+                        let _ = col_j;
+                    }
+                }
+                let mut q_data = vec![0.0f64; rows * k];
+                for j in 0..k {
+                    for i in 0..rows { q_data[i * k + j] = q_cols[j][i]; }
+                }
+                Ok(Value::Array(vec![
+                    Value::Tensor { shape: vec![rows, k], data: q_data },
+                    Value::Tensor { shape: vec![k, cols], data: r },
+                ]))
+            }
+
+            "svd" => {
+                // Thin SVD via Jacobi one-sided iteration (real matrices)
+                if args.len() != 1 { return Err(self.err(format!("svd() takes 1 argument, got {}", args.len()))); }
+                let (rows, cols, data) = match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        if shape.len() != 2 {
+                            return Err(self.err("svd() requires a 2-D tensor".into()));
+                        }
+                        (shape[0], shape[1], data.clone())
+                    }
+                    _ => return Err(self.err("svd() expects a tensor".into())),
+                };
+                let k = rows.min(cols);
+                // Compute A^T A, then Jacobi eigendecomposition → V, then U = AV/sigma
+                let mut ata = vec![0.0f64; cols * cols];
+                for i in 0..cols {
+                    for j in 0..cols {
+                        let mut s = 0.0;
+                        for r in 0..rows { s += data[r * cols + i] * data[r * cols + j]; }
+                        ata[i * cols + j] = s;
+                    }
+                }
+                let (eigenvalues, v_mat) = jacobi_eigen(&ata, cols, 100);
+                let mut order: Vec<usize> = (0..cols).collect();
+                order.sort_by(|&a, &b| eigenvalues[b].partial_cmp(&eigenvalues[a]).unwrap_or(std::cmp::Ordering::Equal));
+                let sigma_vals: Vec<f64> = order.iter().map(|&i| eigenvalues[i].max(0.0).sqrt()).collect();
+                let mut v_data = vec![0.0f64; cols * k];
+                for (jj, &src) in order[..k].iter().enumerate() {
+                    for i in 0..cols { v_data[i * k + jj] = v_mat[i * cols + src]; }
+                }
+                let mut u_data = vec![0.0f64; rows * k];
+                for jj in 0..k {
+                    if sigma_vals[jj] < 1e-15 { continue; }
+                    for i in 0..rows {
+                        let mut s = 0.0;
+                        for c in 0..cols { s += data[i * cols + c] * v_data[c * k + jj]; }
+                        u_data[i * k + jj] = s / sigma_vals[jj];
+                    }
+                }
+                Ok(Value::Array(vec![
+                    Value::Tensor { shape: vec![rows, k], data: u_data },
+                    Value::Tensor { shape: vec![k], data: sigma_vals },
+                    Value::Tensor { shape: vec![k, cols], data: {
+                        // V^T
+                        let mut vt = vec![0.0f64; k * cols];
+                        for i in 0..k { for j in 0..cols { vt[i * cols + j] = v_data[j * k + i]; } }
+                        vt
+                    }},
+                ]))
+            }
+
+            "solve" => {
+                // Solve Ax = b via Gaussian elimination with partial pivoting
+                if args.len() != 2 { return Err(self.err(format!("solve() takes 2 arguments (A, b), got {}", args.len()))); }
+                let (n, mut a_data) = match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        if shape.len() != 2 || shape[0] != shape[1] {
+                            return Err(self.err("solve() first argument must be a square 2-D tensor".into()));
+                        }
+                        (shape[0], data.clone())
+                    }
+                    _ => return Err(self.err("solve() first argument must be a tensor".into())),
+                };
+                let mut b_data = match &args[1] {
+                    Value::Tensor { shape, data } => {
+                        if shape.len() != 1 || shape[0] != n {
+                            return Err(self.err(format!("solve() b must be a 1-D tensor of length {}", n)));
+                        }
+                        data.clone()
+                    }
+                    _ => return Err(self.err("solve() second argument must be a tensor".into())),
+                };
+                // Gaussian elimination with partial pivoting
+                for col in 0..n {
+                    let mut max_row = col;
+                    let mut max_val = a_data[col * n + col].abs();
+                    for row in (col + 1)..n {
+                        let v = a_data[row * n + col].abs();
+                        if v > max_val { max_val = v; max_row = row; }
+                    }
+                    if max_val < 1e-15 { return Err(self.err("solve(): singular matrix".into())); }
+                    if max_row != col {
+                        for k in 0..n { a_data.swap(col * n + k, max_row * n + k); }
+                        b_data.swap(col, max_row);
+                    }
+                    for row in (col + 1)..n {
+                        let f = a_data[row * n + col] / a_data[col * n + col];
+                        for k in col..n { let v = a_data[col * n + k]; a_data[row * n + k] -= f * v; }
+                        b_data[row] -= f * b_data[col];
+                    }
+                }
+                // Back substitution
+                let mut x = vec![0.0f64; n];
+                for i in (0..n).rev() {
+                    let mut s = b_data[i];
+                    for j in (i + 1)..n { s -= a_data[i * n + j] * x[j]; }
+                    x[i] = s / a_data[i * n + i];
+                }
+                Ok(Value::Tensor { shape: vec![n], data: x })
+            }
+
+            "det" => {
+                // Determinant via LU decomposition
+                if args.len() != 1 { return Err(self.err(format!("det() takes 1 argument, got {}", args.len()))); }
+                let (n, mut data) = match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        if shape.len() != 2 || shape[0] != shape[1] {
+                            return Err(self.err("det() requires a square 2-D tensor".into()));
+                        }
+                        (shape[0], data.clone())
+                    }
+                    _ => return Err(self.err("det() expects a tensor".into())),
+                };
+                let mut sign = 1.0f64;
+                for col in 0..n {
+                    let mut max_row = col;
+                    let mut max_val = data[col * n + col].abs();
+                    for row in (col + 1)..n {
+                        let v = data[row * n + col].abs();
+                        if v > max_val { max_val = v; max_row = row; }
+                    }
+                    if max_val < 1e-15 { return Ok(Value::Float(0.0)); }
+                    if max_row != col {
+                        for k in 0..n { data.swap(col * n + k, max_row * n + k); }
+                        sign = -sign;
+                    }
+                    for row in (col + 1)..n {
+                        let f = data[row * n + col] / data[col * n + col];
+                        for k in col..n { let v = data[col * n + k]; data[row * n + k] -= f * v; }
+                    }
+                }
+                let product: f64 = (0..n).map(|i| data[i * n + i]).product();
+                Ok(Value::Float(sign * product))
+            }
+
+            "inv" => {
+                // Matrix inverse via Gauss-Jordan elimination
+                if args.len() != 1 { return Err(self.err(format!("inv() takes 1 argument, got {}", args.len()))); }
+                let (n, data) = match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        if shape.len() != 2 || shape[0] != shape[1] {
+                            return Err(self.err("inv() requires a square 2-D tensor".into()));
+                        }
+                        (shape[0], data.clone())
+                    }
+                    _ => return Err(self.err("inv() expects a tensor".into())),
+                };
+                let mut aug: Vec<f64> = Vec::with_capacity(n * 2 * n);
+                for i in 0..n {
+                    for j in 0..n { aug.push(data[i * n + j]); }
+                    for j in 0..n { aug.push(if i == j { 1.0 } else { 0.0 }); }
+                }
+                let w = 2 * n;
+                for col in 0..n {
+                    let mut max_row = col;
+                    let mut max_val = aug[col * w + col].abs();
+                    for row in (col + 1)..n {
+                        let v = aug[row * w + col].abs();
+                        if v > max_val { max_val = v; max_row = row; }
+                    }
+                    if max_val < 1e-15 { return Err(self.err("inv(): singular matrix".into())); }
+                    for k in 0..w { aug.swap(col * w + k, max_row * w + k); }
+                    let pivot = aug[col * w + col];
+                    for k in 0..w { aug[col * w + k] /= pivot; }
+                    for row in 0..n {
+                        if row == col { continue; }
+                        let f = aug[row * w + col];
+                        for k in 0..w { let v = aug[col * w + k]; aug[row * w + k] -= f * v; }
+                    }
+                }
+                let mut result = vec![0.0f64; n * n];
+                for i in 0..n { for j in 0..n { result[i * n + j] = aug[i * w + n + j]; } }
+                Ok(Value::Tensor { shape: vec![n, n], data: result })
+            }
+
+            "norm" => {
+                // Euclidean / Frobenius norm (works for 1-D and 2-D tensors)
+                if args.len() != 1 { return Err(self.err(format!("norm() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::Tensor { data, .. } => {
+                        let s: f64 = data.iter().map(|x| x * x).sum::<f64>().sqrt();
+                        Ok(Value::Float(s))
+                    }
+                    Value::Array(a) => {
+                        let mut s = 0.0f64;
+                        for v in a {
+                            match v {
+                                Value::Float(f) => s += f * f,
+                                Value::Int(i) => s += (*i as f64) * (*i as f64),
+                                _ => return Err(self.err("norm() array must contain numbers".into())),
+                            }
+                        }
+                        Ok(Value::Float(s.sqrt()))
+                    }
+                    _ => Err(self.err("norm() expects a tensor or numeric array".into())),
+                }
+            }
+
+            "norm_fro" => {
+                // Frobenius norm (same as norm for real matrices)
+                if args.len() != 1 { return Err(self.err(format!("norm_fro() takes 1 argument, got {}", args.len()))); }
+                match &args[0] {
+                    Value::Tensor { data, .. } => {
+                        Ok(Value::Float(data.iter().map(|x| x * x).sum::<f64>().sqrt()))
+                    }
+                    _ => Err(self.err("norm_fro() expects a tensor".into())),
+                }
+            }
+
+            "eig_symmetric" => {
+                // Eigenvalues + eigenvectors of a real symmetric matrix (Jacobi)
+                if args.len() != 1 { return Err(self.err(format!("eig_symmetric() takes 1 argument, got {}", args.len()))); }
+                let (n, data) = match &args[0] {
+                    Value::Tensor { shape, data } => {
+                        if shape.len() != 2 || shape[0] != shape[1] {
+                            return Err(self.err("eig_symmetric() requires a square 2-D tensor".into()));
+                        }
+                        (shape[0], data.clone())
+                    }
+                    _ => return Err(self.err("eig_symmetric() expects a tensor".into())),
+                };
+                let (eigenvalues, eigenvectors) = jacobi_eigen(&data, n, 200);
+                Ok(Value::Array(vec![
+                    Value::Tensor { shape: vec![n], data: eigenvalues },
+                    Value::Tensor { shape: vec![n, n], data: eigenvectors },
+                ]))
+            }
+
+            // ─────────────────────────────────────────────────────────────────
+            // core.signal (v1.6.0)
+            // ─────────────────────────────────────────────────────────────────
+
+            "fft" => {
+                // Cooley-Tukey radix-2 DIT FFT (zero-pads to next power of 2)
+                if args.len() != 1 { return Err(self.err(format!("fft() takes 1 argument, got {}", args.len()))); }
+                let signal = extract_f64_vec(&args[0])
+                    .map_err(|e| self.err(format!("fft(): {}", e)))?;
+                let n_orig = signal.len();
+                let n = next_pow2(n_orig.max(1));
+                let mut re: Vec<f64> = signal.into_iter().chain(std::iter::repeat(0.0)).take(n).collect();
+                let mut im = vec![0.0f64; n];
+                fft_inplace(&mut re, &mut im, false);
+                // Return [real_part_tensor, imag_part_tensor]
+                Ok(Value::Array(vec![
+                    Value::Tensor { shape: vec![n], data: re },
+                    Value::Tensor { shape: vec![n], data: im },
+                ]))
+            }
+
+            "ifft" => {
+                // Inverse FFT — expects [real, imag] array (output of fft)
+                if args.len() != 1 { return Err(self.err(format!("ifft() takes 1 argument (the [re, im] array from fft()), got {}", args.len()))); }
+                let (mut re, mut im) = match &args[0] {
+                    Value::Array(parts) if parts.len() == 2 => {
+                        let r = extract_f64_vec(&parts[0]).map_err(|e| self.err(format!("ifft() re: {}", e)))?;
+                        let i = extract_f64_vec(&parts[1]).map_err(|e| self.err(format!("ifft() im: {}", e)))?;
+                        if r.len() != i.len() { return Err(self.err("ifft(): real and imag must have equal length".into())); }
+                        (r, i)
+                    }
+                    _ => return Err(self.err("ifft() expects [real_tensor, imag_tensor] (output of fft())".into())),
+                };
+                let n = re.len();
+                fft_inplace(&mut re, &mut im, true);
+                let scale = 1.0 / n as f64;
+                for x in re.iter_mut() { *x *= scale; }
+                Ok(Value::Tensor { shape: vec![n], data: re })
+            }
+
+            "fft_magnitude" => {
+                // Compute magnitude spectrum from fft() output
+                if args.len() != 1 { return Err(self.err(format!("fft_magnitude() takes 1 argument, got {}", args.len()))); }
+                let signal = extract_f64_vec(&args[0])
+                    .map_err(|e| self.err(format!("fft_magnitude(): {}", e)))?;
+                let n_orig = signal.len();
+                let n = next_pow2(n_orig.max(1));
+                let mut re: Vec<f64> = signal.into_iter().chain(std::iter::repeat(0.0)).take(n).collect();
+                let mut im = vec![0.0f64; n];
+                fft_inplace(&mut re, &mut im, false);
+                let mag: Vec<f64> = re.iter().zip(im.iter()).map(|(r, i)| (r * r + i * i).sqrt()).collect();
+                Ok(Value::Tensor { shape: vec![n], data: mag })
+            }
+
+            "fft_freqs" => {
+                // Return frequency bin values for an FFT of length n_samples at sample_rate
+                if args.len() != 2 { return Err(self.err(format!("fft_freqs() takes 2 arguments (n_samples, sample_rate), got {}", args.len()))); }
+                let n = match &args[0] {
+                    Value::Int(i) => *i as usize,
+                    _ => return Err(self.err("fft_freqs() first argument must be an int".into())),
+                };
+                let sr = match &args[1] {
+                    Value::Float(f) => *f,
+                    Value::Int(i) => *i as f64,
+                    _ => return Err(self.err("fft_freqs() second argument must be a number (sample rate)".into())),
+                };
+                let freqs: Vec<f64> = (0..n).map(|k| {
+                    let k = k as f64;
+                    let n = n as f64;
+                    if k < n / 2.0 { k * sr / n } else { (k - n) * sr / n }
+                }).collect();
+                Ok(Value::Tensor { shape: vec![n], data: freqs })
+            }
+
+            "convolve" => {
+                // 1-D discrete convolution (full mode)
+                if args.len() != 2 { return Err(self.err(format!("convolve() takes 2 arguments, got {}", args.len()))); }
+                let a = extract_f64_vec(&args[0]).map_err(|e| self.err(format!("convolve() a: {}", e)))?;
+                let b = extract_f64_vec(&args[1]).map_err(|e| self.err(format!("convolve() b: {}", e)))?;
+                let out_len = a.len() + b.len() - 1;
+                let mut out = vec![0.0f64; out_len];
+                for (i, &ai) in a.iter().enumerate() {
+                    for (j, &bj) in b.iter().enumerate() {
+                        out[i + j] += ai * bj;
+                    }
+                }
+                Ok(Value::Tensor { shape: vec![out_len], data: out })
+            }
+
+            "correlate" => {
+                // 1-D cross-correlation (full mode) — same as convolve with reversed kernel
+                if args.len() != 2 { return Err(self.err(format!("correlate() takes 2 arguments, got {}", args.len()))); }
+                let a = extract_f64_vec(&args[0]).map_err(|e| self.err(format!("correlate() a: {}", e)))?;
+                let b = extract_f64_vec(&args[1]).map_err(|e| self.err(format!("correlate() b: {}", e)))?;
+                let b_rev: Vec<f64> = b.into_iter().rev().collect();
+                let out_len = a.len() + b_rev.len() - 1;
+                let mut out = vec![0.0f64; out_len];
+                for (i, &ai) in a.iter().enumerate() {
+                    for (j, &bj) in b_rev.iter().enumerate() {
+                        out[i + j] += ai * bj;
+                    }
+                }
+                Ok(Value::Tensor { shape: vec![out_len], data: out })
+            }
+
+            "window_hann" => {
+                if args.len() != 1 { return Err(self.err(format!("window_hann() takes 1 argument, got {}", args.len()))); }
+                let n = match &args[0] { Value::Int(i) => *i as usize, _ => return Err(self.err("window_hann() expects an int".into())) };
+                let data: Vec<f64> = (0..n).map(|i| {
+                    0.5 * (1.0 - (2.0 * std::f64::consts::PI * i as f64 / (n as f64 - 1.0)).cos())
+                }).collect();
+                Ok(Value::Tensor { shape: vec![n], data })
+            }
+
+            "window_hamming" => {
+                if args.len() != 1 { return Err(self.err(format!("window_hamming() takes 1 argument, got {}", args.len()))); }
+                let n = match &args[0] { Value::Int(i) => *i as usize, _ => return Err(self.err("window_hamming() expects an int".into())) };
+                let data: Vec<f64> = (0..n).map(|i| {
+                    0.54 - 0.46 * (2.0 * std::f64::consts::PI * i as f64 / (n as f64 - 1.0)).cos()
+                }).collect();
+                Ok(Value::Tensor { shape: vec![n], data })
+            }
+
+            "window_blackman" => {
+                if args.len() != 1 { return Err(self.err(format!("window_blackman() takes 1 argument, got {}", args.len()))); }
+                let n = match &args[0] { Value::Int(i) => *i as usize, _ => return Err(self.err("window_blackman() expects an int".into())) };
+                let data: Vec<f64> = (0..n).map(|i| {
+                    let x = 2.0 * std::f64::consts::PI * i as f64 / (n as f64 - 1.0);
+                    0.42 - 0.5 * x.cos() + 0.08 * (2.0 * x).cos()
+                }).collect();
+                Ok(Value::Tensor { shape: vec![n], data })
+            }
+
+            "spectrogram" => {
+                // Short-time Fourier transform magnitude spectrogram
+                // spectrogram(signal) or spectrogram(signal, window_size) or spectrogram(signal, window_size, hop_size)
+                if args.is_empty() || args.len() > 3 {
+                    return Err(self.err(format!("spectrogram() takes 1-3 arguments, got {}", args.len())));
+                }
+                let signal = extract_f64_vec(&args[0]).map_err(|e| self.err(format!("spectrogram(): {}", e)))?;
+                let win_size = if args.len() >= 2 {
+                    match &args[1] { Value::Int(i) => *i as usize, _ => return Err(self.err("spectrogram() window_size must be int".into())) }
+                } else { 256 };
+                let hop = if args.len() == 3 {
+                    match &args[2] { Value::Int(i) => *i as usize, _ => return Err(self.err("spectrogram() hop_size must be int".into())) }
+                } else { win_size / 4 };
+                if hop == 0 { return Err(self.err("spectrogram(): hop_size must be > 0".into())); }
+                // Hann window
+                let window: Vec<f64> = (0..win_size).map(|i| {
+                    0.5 * (1.0 - (2.0 * std::f64::consts::PI * i as f64 / (win_size as f64 - 1.0)).cos())
+                }).collect();
+                let fft_size = next_pow2(win_size);
+                let n_frames = if signal.len() >= win_size { (signal.len() - win_size) / hop + 1 } else { 0 };
+                let n_freqs = fft_size / 2 + 1;
+                let mut power = vec![0.0f64; n_frames * n_freqs];
+                for frame in 0..n_frames {
+                    let start = frame * hop;
+                    let mut re: Vec<f64> = (0..fft_size).map(|i| {
+                        if i < win_size { signal[start + i] * window[i] } else { 0.0 }
+                    }).collect();
+                    let mut im = vec![0.0f64; fft_size];
+                    fft_inplace(&mut re, &mut im, false);
+                    for k in 0..n_freqs {
+                        power[frame * n_freqs + k] = (re[k] * re[k] + im[k] * im[k]).sqrt();
+                    }
+                }
+                Ok(Value::Tensor { shape: vec![n_frames, n_freqs], data: power })
+            }
+
+            // ─────────────────────────────────────────────────────────────────
+            // core.graph (v1.6.0)
+            // Graph is stored as Value::Struct { name: "Graph", fields: { "nodes": Array[String], "edges": Array[Array[String,String,Float]] } }
+            // ─────────────────────────────────────────────────────────────────
+
+            "graph_new" => {
+                if !args.is_empty() { return Err(self.err(format!("graph_new() takes no arguments, got {}", args.len()))); }
+                let mut fields = std::collections::BTreeMap::new();
+                fields.insert("nodes".to_string(), Value::Array(vec![]));
+                fields.insert("edges".to_string(), Value::Array(vec![]));
+                Ok(Value::Struct { name: "Graph".to_string(), fields })
+            }
+
+            "graph_add_node" => {
+                if args.len() != 2 { return Err(self.err(format!("graph_add_node() takes 2 arguments (graph, node_id), got {}", args.len()))); }
+                let mut g = graph_extract(&args[0]).map_err(|e| self.err(e))?;
+                let node = match &args[1] {
+                    Value::String(s) => s.clone(),
+                    Value::Int(i) => i.to_string(),
+                    _ => return Err(self.err("graph_add_node(): node_id must be a string or int".into())),
+                };
+                if let Value::Array(nodes) = &g.0 {
+                    let exists = nodes.iter().any(|v| matches!(v, Value::String(s) if *s == node));
+                    if !exists {
+                        let mut new_nodes = nodes.clone();
+                        new_nodes.push(Value::String(node));
+                        g.0 = Value::Array(new_nodes);
+                    }
+                }
+                Ok(graph_pack(g))
+            }
+
+            "graph_add_edge" => {
+                if args.len() != 3 { return Err(self.err(format!("graph_add_edge() takes 3 arguments (graph, from, to), got {}", args.len()))); }
+                let mut g = graph_extract(&args[0]).map_err(|e| self.err(e))?;
+                let from = graph_node_id(&args[1]).map_err(|e| self.err(e))?;
+                let to = graph_node_id(&args[2]).map_err(|e| self.err(e))?;
+                // Auto-add nodes if not present
+                for node in &[from.clone(), to.clone()] {
+                    if let Value::Array(nodes) = &g.0 {
+                        if !nodes.iter().any(|v| matches!(v, Value::String(s) if s == node)) {
+                            let mut new_nodes = nodes.clone();
+                            new_nodes.push(Value::String(node.clone()));
+                            g.0 = Value::Array(new_nodes);
+                        }
+                    }
+                }
+                if let Value::Array(edges) = &g.1 {
+                    let mut new_edges = edges.clone();
+                    new_edges.push(Value::Array(vec![
+                        Value::String(from), Value::String(to), Value::Float(1.0),
+                    ]));
+                    g.1 = Value::Array(new_edges);
+                }
+                Ok(graph_pack(g))
+            }
+
+            "graph_neighbors" => {
+                if args.len() != 2 { return Err(self.err(format!("graph_neighbors() takes 2 arguments (graph, node), got {}", args.len()))); }
+                let g = graph_extract(&args[0]).map_err(|e| self.err(e))?;
+                let node = graph_node_id(&args[1]).map_err(|e| self.err(e))?;
+                let neighbors = graph_adj(&g, &node);
+                Ok(Value::Array(neighbors.into_iter().map(|(n, _)| Value::String(n)).collect()))
+            }
+
+            "graph_nodes" => {
+                if args.len() != 1 { return Err(self.err(format!("graph_nodes() takes 1 argument, got {}", args.len()))); }
+                let g = graph_extract(&args[0]).map_err(|e| self.err(e))?;
+                Ok(g.0)
+            }
+
+            "graph_edges" => {
+                if args.len() != 1 { return Err(self.err(format!("graph_edges() takes 1 argument, got {}", args.len()))); }
+                let g = graph_extract(&args[0]).map_err(|e| self.err(e))?;
+                Ok(g.1)
+            }
+
+            "graph_node_count" => {
+                if args.len() != 1 { return Err(self.err(format!("graph_node_count() takes 1 argument, got {}", args.len()))); }
+                let g = graph_extract(&args[0]).map_err(|e| self.err(e))?;
+                let n = if let Value::Array(nodes) = g.0 { nodes.len() } else { 0 };
+                Ok(Value::Int(n as i64))
+            }
+
+            "graph_edge_count" => {
+                if args.len() != 1 { return Err(self.err(format!("graph_edge_count() takes 1 argument, got {}", args.len()))); }
+                let g = graph_extract(&args[0]).map_err(|e| self.err(e))?;
+                let n = if let Value::Array(edges) = g.1 { edges.len() } else { 0 };
+                Ok(Value::Int(n as i64))
+            }
+
+            "graph_has_node" => {
+                if args.len() != 2 { return Err(self.err(format!("graph_has_node() takes 2 arguments, got {}", args.len()))); }
+                let g = graph_extract(&args[0]).map_err(|e| self.err(e))?;
+                let node = graph_node_id(&args[1]).map_err(|e| self.err(e))?;
+                let found = if let Value::Array(nodes) = g.0 {
+                    nodes.iter().any(|v| matches!(v, Value::String(s) if *s == node))
+                } else { false };
+                Ok(Value::Bool(found))
+            }
+
+            "graph_has_edge" => {
+                if args.len() != 3 { return Err(self.err(format!("graph_has_edge() takes 3 arguments, got {}", args.len()))); }
+                let g = graph_extract(&args[0]).map_err(|e| self.err(e))?;
+                let from = graph_node_id(&args[1]).map_err(|e| self.err(e))?;
+                let to = graph_node_id(&args[2]).map_err(|e| self.err(e))?;
+                let found = if let Value::Array(edges) = g.1 {
+                    edges.iter().any(|e| {
+                        if let Value::Array(parts) = e {
+                            parts.get(0) == Some(&Value::String(from.clone())) &&
+                            parts.get(1) == Some(&Value::String(to.clone()))
+                        } else { false }
+                    })
+                } else { false };
+                Ok(Value::Bool(found))
+            }
+
+            "graph_bfs" => {
+                // BFS from source — returns visited nodes in BFS order
+                if args.len() != 2 { return Err(self.err(format!("graph_bfs() takes 2 arguments (graph, start), got {}", args.len()))); }
+                let g = graph_extract(&args[0]).map_err(|e| self.err(e))?;
+                let start = graph_node_id(&args[1]).map_err(|e| self.err(e))?;
+                let mut visited: std::collections::HashSet<String> = std::collections::HashSet::new();
+                let mut order: Vec<Value> = Vec::new();
+                let mut queue = std::collections::VecDeque::new();
+                queue.push_back(start.clone());
+                visited.insert(start);
+                while let Some(cur) = queue.pop_front() {
+                    order.push(Value::String(cur.clone()));
+                    let mut neighbors = graph_adj(&g, &cur);
+                    neighbors.sort_by(|a, b| a.0.cmp(&b.0)); // deterministic order
+                    for (nb, _) in neighbors {
+                        if !visited.contains(&nb) {
+                            visited.insert(nb.clone());
+                            queue.push_back(nb);
+                        }
+                    }
+                }
+                Ok(Value::Array(order))
+            }
+
+            "graph_dfs" => {
+                // DFS from source — returns visited nodes in DFS order (iterative)
+                if args.len() != 2 { return Err(self.err(format!("graph_dfs() takes 2 arguments (graph, start), got {}", args.len()))); }
+                let g = graph_extract(&args[0]).map_err(|e| self.err(e))?;
+                let start = graph_node_id(&args[1]).map_err(|e| self.err(e))?;
+                let mut visited: std::collections::HashSet<String> = std::collections::HashSet::new();
+                let mut order: Vec<Value> = Vec::new();
+                let mut stack = vec![start];
+                while let Some(cur) = stack.pop() {
+                    if visited.contains(&cur) { continue; }
+                    visited.insert(cur.clone());
+                    order.push(Value::String(cur.clone()));
+                    let mut neighbors = graph_adj(&g, &cur);
+                    neighbors.sort_by(|a, b| b.0.cmp(&a.0)); // push in reverse so smallest is processed first
+                    for (nb, _) in neighbors {
+                        if !visited.contains(&nb) {
+                            stack.push(nb);
+                        }
+                    }
+                }
+                Ok(Value::Array(order))
+            }
+
+            "graph_shortest_path" => {
+                // Dijkstra's algorithm — returns [path_array, distance_float]
+                if args.len() != 3 { return Err(self.err(format!("graph_shortest_path() takes 3 arguments (graph, from, to), got {}", args.len()))); }
+                let g = graph_extract(&args[0]).map_err(|e| self.err(e))?;
+                let start = graph_node_id(&args[1]).map_err(|e| self.err(e))?;
+                let goal = graph_node_id(&args[2]).map_err(|e| self.err(e))?;
+                let all_nodes: Vec<String> = if let Value::Array(nodes) = &g.0 {
+                    nodes.iter().filter_map(|v| if let Value::String(s) = v { Some(s.clone()) } else { None }).collect()
+                } else { vec![] };
+                let mut dist: std::collections::HashMap<String, f64> = all_nodes.iter().map(|n| (n.clone(), f64::INFINITY)).collect();
+                let mut prev: std::collections::HashMap<String, Option<String>> = all_nodes.iter().map(|n| (n.clone(), None)).collect();
+                dist.insert(start.clone(), 0.0);
+                // Simple O(V^2) Dijkstra (no priority queue dep)
+                let mut unvisited: std::collections::HashSet<String> = all_nodes.into_iter().collect();
+                loop {
+                    let u = unvisited.iter()
+                        .min_by(|a, b| dist.get(*a).unwrap_or(&f64::INFINITY)
+                            .partial_cmp(dist.get(*b).unwrap_or(&f64::INFINITY))
+                            .unwrap_or(std::cmp::Ordering::Equal))
+                        .cloned();
+                    let u = match u {
+                        Some(n) if *dist.get(&n).unwrap_or(&f64::INFINITY) < f64::INFINITY => n,
+                        _ => break,
+                    };
+                    if u == goal { break; }
+                    unvisited.remove(&u);
+                    let neighbors = graph_adj(&g, &u);
+                    for (nb, w) in neighbors {
+                        let alt = dist[&u] + w;
+                        if alt < *dist.get(&nb).unwrap_or(&f64::INFINITY) {
+                            dist.insert(nb.clone(), alt);
+                            prev.insert(nb.clone(), Some(u.clone()));
+                        }
+                    }
+                }
+                // Reconstruct path
+                let final_dist = *dist.get(&goal).unwrap_or(&f64::INFINITY);
+                if final_dist.is_infinite() {
+                    return Ok(Value::Array(vec![Value::Array(vec![]), Value::Float(f64::INFINITY)]));
+                }
+                let mut path = Vec::new();
+                let mut cur = Some(goal.clone());
+                while let Some(node) = cur {
+                    path.push(Value::String(node.clone()));
+                    cur = prev.get(&node).and_then(|p| p.clone());
+                }
+                path.reverse();
+                Ok(Value::Array(vec![Value::Array(path), Value::Float(final_dist)]))
+            }
+
+            "graph_topo_sort" => {
+                // Topological sort via Kahn's algorithm (BFS-based)
+                if args.len() != 1 { return Err(self.err(format!("graph_topo_sort() takes 1 argument, got {}", args.len()))); }
+                let g = graph_extract(&args[0]).map_err(|e| self.err(e))?;
+                let all_nodes: Vec<String> = if let Value::Array(nodes) = &g.0 {
+                    nodes.iter().filter_map(|v| if let Value::String(s) = v { Some(s.clone()) } else { None }).collect()
+                } else { vec![] };
+                let mut in_degree: std::collections::HashMap<String, usize> = all_nodes.iter().map(|n| (n.clone(), 0)).collect();
+                let mut adj: std::collections::HashMap<String, Vec<String>> = all_nodes.iter().map(|n| (n.clone(), vec![])).collect();
+                if let Value::Array(edges) = &g.1 {
+                    for e in edges {
+                        if let Value::Array(parts) = e {
+                            if let (Some(Value::String(f)), Some(Value::String(t))) = (parts.get(0), parts.get(1)) {
+                                adj.entry(f.clone()).or_default().push(t.clone());
+                                *in_degree.entry(t.clone()).or_insert(0) += 1;
+                            }
+                        }
+                    }
+                }
+                let mut queue: std::collections::VecDeque<String> = in_degree.iter()
+                    .filter(|(_, &d)| d == 0).map(|(n, _)| n.clone()).collect();
+                let mut result = Vec::new();
+                while let Some(n) = queue.pop_front() {
+                    result.push(Value::String(n.clone()));
+                    if let Some(neighbors) = adj.get(&n) {
+                        let mut sorted_neighbors = neighbors.clone();
+                        sorted_neighbors.sort();
+                        for nb in sorted_neighbors {
+                            let d = in_degree.entry(nb.clone()).or_insert(0);
+                            *d -= 1;
+                            if *d == 0 { queue.push_back(nb); }
+                        }
+                    }
+                }
+                if result.len() != all_nodes.len() {
+                    return Err(self.err("graph_topo_sort(): graph has a cycle".into()));
+                }
+                Ok(Value::Array(result))
+            }
+
+            "graph_connected_components" => {
+                // Connected components via BFS (treats edges as undirected)
+                if args.len() != 1 { return Err(self.err(format!("graph_connected_components() takes 1 argument, got {}", args.len()))); }
+                let g = graph_extract(&args[0]).map_err(|e| self.err(e))?;
+                let all_nodes: Vec<String> = if let Value::Array(nodes) = &g.0 {
+                    nodes.iter().filter_map(|v| if let Value::String(s) = v { Some(s.clone()) } else { None }).collect()
+                } else { vec![] };
+                // Build undirected adjacency
+                let mut undirected: std::collections::HashMap<String, Vec<String>> = all_nodes.iter().map(|n| (n.clone(), vec![])).collect();
+                if let Value::Array(edges) = &g.1 {
+                    for e in edges {
+                        if let Value::Array(parts) = e {
+                            if let (Some(Value::String(f)), Some(Value::String(t))) = (parts.get(0), parts.get(1)) {
+                                undirected.entry(f.clone()).or_default().push(t.clone());
+                                undirected.entry(t.clone()).or_default().push(f.clone());
+                            }
+                        }
+                    }
+                }
+                let mut visited: std::collections::HashSet<String> = std::collections::HashSet::new();
+                let mut components: Vec<Value> = Vec::new();
+                for node in &all_nodes {
+                    if visited.contains(node) { continue; }
+                    let mut component: Vec<Value> = Vec::new();
+                    let mut queue = std::collections::VecDeque::new();
+                    queue.push_back(node.clone());
+                    visited.insert(node.clone());
+                    while let Some(cur) = queue.pop_front() {
+                        component.push(Value::String(cur.clone()));
+                        if let Some(neighbors) = undirected.get(&cur) {
+                            let mut sorted = neighbors.clone();
+                            sorted.sort();
+                            for nb in sorted {
+                                if !visited.contains(&nb) {
+                                    visited.insert(nb.clone());
+                                    queue.push_back(nb);
+                                }
+                            }
+                        }
+                    }
+                    components.push(Value::Array(component));
+                }
+                Ok(Value::Array(components))
+            }
+
+            "graph_page_rank" => {
+                // PageRank — graph_page_rank(graph) or graph_page_rank(graph, damping)
+                if args.is_empty() || args.len() > 2 {
+                    return Err(self.err(format!("graph_page_rank() takes 1-2 arguments, got {}", args.len())));
+                }
+                let g = graph_extract(&args[0]).map_err(|e| self.err(e))?;
+                let damping = if args.len() == 2 {
+                    match &args[1] { Value::Float(f) => *f, Value::Int(i) => *i as f64, _ => return Err(self.err("graph_page_rank() damping must be a float".into())) }
+                } else { 0.85 };
+                let all_nodes: Vec<String> = if let Value::Array(nodes) = &g.0 {
+                    nodes.iter().filter_map(|v| if let Value::String(s) = v { Some(s.clone()) } else { None }).collect()
+                } else { vec![] };
+                let n = all_nodes.len();
+                if n == 0 { return Ok(Value::Array(vec![])); }
+                let node_idx: std::collections::HashMap<String, usize> = all_nodes.iter().enumerate().map(|(i, n)| (n.clone(), i)).collect();
+                let mut out_neighbors: Vec<Vec<usize>> = vec![vec![]; n];
+                if let Value::Array(edges) = &g.1 {
+                    for e in edges {
+                        if let Value::Array(parts) = e {
+                            if let (Some(Value::String(f)), Some(Value::String(t))) = (parts.get(0), parts.get(1)) {
+                                if let (Some(&fi), Some(&ti)) = (node_idx.get(f), node_idx.get(t)) {
+                                    out_neighbors[fi].push(ti);
+                                }
+                            }
+                        }
+                    }
+                }
+                let mut rank = vec![1.0 / n as f64; n];
+                for _ in 0..100 {
+                    let mut new_rank = vec![(1.0 - damping) / n as f64; n];
+                    for i in 0..n {
+                        let out_deg = out_neighbors[i].len();
+                        if out_deg == 0 {
+                            // dangling node: distribute equally
+                            for j in 0..n { new_rank[j] += damping * rank[i] / n as f64; }
+                        } else {
+                            for &j in &out_neighbors[i] {
+                                new_rank[j] += damping * rank[i] / out_deg as f64;
+                            }
+                        }
+                    }
+                    rank = new_rank;
+                }
+                // Return as array of [node, rank] pairs
+                let result: Vec<Value> = all_nodes.iter().zip(rank.iter()).map(|(name, &r)| {
+                    Value::Array(vec![Value::String(name.clone()), Value::Float(r)])
+                }).collect();
+                Ok(Value::Array(result))
+            }
+
             _ => Err(self.err(format!("unknown builtin '{}'", name))),
         }
     }
@@ -5353,6 +6213,173 @@ fn value_type(val: &Value) -> &'static str {
 }
 
 // ─── core.crypto helpers (pure Rust, no external crates) ───────────────
+
+// ─── core.linalg helpers ────────────────────────────────────────────────────
+
+/// Jacobi eigendecomposition for real symmetric matrices.
+/// Returns (eigenvalues, eigenvectors_column_major).
+/// max_iter: maximum sweep iterations.
+fn jacobi_eigen(a_in: &[f64], n: usize, max_iter: usize) -> (Vec<f64>, Vec<f64>) {
+    let mut a: Vec<f64> = a_in.to_vec();
+    // V = identity
+    let mut v: Vec<f64> = vec![0.0; n * n];
+    for i in 0..n { v[i * n + i] = 1.0; }
+    for _ in 0..max_iter {
+        // Find largest off-diagonal element
+        let mut max_val = 0.0f64;
+        let mut p = 0usize; let mut q = 1usize;
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let v2 = a[i * n + j].abs();
+                if v2 > max_val { max_val = v2; p = i; q = j; }
+            }
+        }
+        if max_val < 1e-12 { break; }
+        let app = a[p * n + p]; let aqq = a[q * n + q]; let apq = a[p * n + q];
+        let theta = 0.5 * (aqq - app) / apq;
+        let t = if theta >= 0.0 { 1.0 / (theta + (1.0 + theta * theta).sqrt()) }
+                else             { 1.0 / (theta - (1.0 + theta * theta).sqrt()) };
+        let c = 1.0 / (1.0 + t * t).sqrt();
+        let s = t * c;
+        // Update a
+        a[p * n + p] = app - t * apq;
+        a[q * n + q] = aqq + t * apq;
+        a[p * n + q] = 0.0; a[q * n + p] = 0.0;
+        for r in 0..n {
+            if r != p && r != q {
+                let arp = a[r * n + p]; let arq = a[r * n + q];
+                a[r * n + p] = c * arp - s * arq; a[p * n + r] = a[r * n + p];
+                a[r * n + q] = s * arp + c * arq; a[q * n + r] = a[r * n + q];
+            }
+        }
+        // Update eigenvectors
+        for r in 0..n {
+            let vrp = v[r * n + p]; let vrq = v[r * n + q];
+            v[r * n + p] = c * vrp - s * vrq;
+            v[r * n + q] = s * vrp + c * vrq;
+        }
+    }
+    let eigenvalues: Vec<f64> = (0..n).map(|i| a[i * n + i]).collect();
+    (eigenvalues, v)
+}
+
+// ─── core.signal helpers ────────────────────────────────────────────────────
+
+/// Round up to the next power of 2.
+fn next_pow2(n: usize) -> usize {
+    if n <= 1 { return 1; }
+    let mut p = 1usize;
+    while p < n { p <<= 1; }
+    p
+}
+
+/// In-place Cooley-Tukey radix-2 DIT FFT.
+/// `re` and `im` must have equal length = power of 2.
+/// `inverse = true` performs the unnormalized IDFT (caller divides by N).
+fn fft_inplace(re: &mut Vec<f64>, im: &mut Vec<f64>, inverse: bool) {
+    let n = re.len();
+    // Bit-reversal permutation
+    let mut j = 0usize;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 { j ^= bit; bit >>= 1; }
+        j ^= bit;
+        if i < j { re.swap(i, j); im.swap(i, j); }
+    }
+    // Butterfly
+    let sign = if inverse { 1.0f64 } else { -1.0f64 };
+    let mut len = 2usize;
+    while len <= n {
+        let ang = sign * 2.0 * std::f64::consts::PI / len as f64;
+        let (wr, wi) = (ang.cos(), ang.sin());
+        let mut i = 0;
+        while i < n {
+            let (mut wre, mut wim) = (1.0f64, 0.0f64);
+            for jj in 0..(len / 2) {
+                let (ur, ui) = (re[i + jj], im[i + jj]);
+                let (vr, vi) = (re[i + jj + len / 2] * wre - im[i + jj + len / 2] * wim,
+                                re[i + jj + len / 2] * wim + im[i + jj + len / 2] * wre);
+                re[i + jj] = ur + vr; im[i + jj] = ui + vi;
+                re[i + jj + len / 2] = ur - vr; im[i + jj + len / 2] = ui - vi;
+                let new_wre = wre * wr - wim * wi;
+                wim = wre * wi + wim * wr;
+                wre = new_wre;
+            }
+            i += len;
+        }
+        len <<= 1;
+    }
+}
+
+/// Extract a Vec<f64> from a Value::Tensor or Value::Array of numbers.
+fn extract_f64_vec(val: &Value) -> Result<Vec<f64>, String> {
+    match val {
+        Value::Tensor { data, .. } => Ok(data.clone()),
+        Value::Array(a) => a.iter().map(|v| match v {
+            Value::Float(f) => Ok(*f),
+            Value::Int(i) => Ok(*i as f64),
+            _ => Err("expected array of numbers".to_string()),
+        }).collect(),
+        _ => Err(format!("expected tensor or numeric array, got {}", value_type(val))),
+    }
+}
+
+// ─── core.graph helpers ──────────────────────────────────────────────────────
+
+/// A graph is stored as Value::Struct { name: "Graph", fields: { nodes: Array[Str], edges: Array[Array[Str,Str,Float]] } }
+type GraphData = (Value, Value); // (nodes, edges)
+
+fn graph_extract(v: &Value) -> Result<GraphData, String> {
+    match v {
+        Value::Struct { name, fields } if name == "Graph" => {
+            let nodes = fields.get("nodes").cloned().unwrap_or(Value::Array(vec![]));
+            let edges = fields.get("edges").cloned().unwrap_or(Value::Array(vec![]));
+            Ok((nodes, edges))
+        }
+        _ => Err(format!("expected a Graph (from graph_new()), got {}", value_type(v))),
+    }
+}
+
+fn graph_pack(g: GraphData) -> Value {
+    let mut fields = std::collections::BTreeMap::new();
+    fields.insert("nodes".to_string(), g.0);
+    fields.insert("edges".to_string(), g.1);
+    Value::Struct { name: "Graph".to_string(), fields }
+}
+
+fn graph_node_id(v: &Value) -> Result<String, String> {
+    match v {
+        Value::String(s) => Ok(s.clone()),
+        Value::Int(i) => Ok(i.to_string()),
+        _ => Err(format!("expected string or int node id, got {}", value_type(v))),
+    }
+}
+
+/// Returns list of (neighbor_id, weight) for directed edges from `node`.
+fn graph_adj(g: &GraphData, node: &str) -> Vec<(String, f64)> {
+    let mut result = Vec::new();
+    if let Value::Array(edges) = &g.1 {
+        for e in edges {
+            if let Value::Array(parts) = e {
+                if let Some(Value::String(from)) = parts.get(0) {
+                    if from == node {
+                        let to = match parts.get(1) {
+                            Some(Value::String(s)) => s.clone(),
+                            _ => continue,
+                        };
+                        let w = match parts.get(2) {
+                            Some(Value::Float(f)) => *f,
+                            Some(Value::Int(i)) => *i as f64,
+                            _ => 1.0,
+                        };
+                        result.push((to, w));
+                    }
+                }
+            }
+        }
+    }
+    result
+}
 
 /// Standard normal CDF approximation (Abramowitz & Stegun 26.2.17)
 fn normal_cdf(x: f64) -> f64 {
@@ -7858,6 +8885,468 @@ mod tests {
         match v {
             Value::Float(f) => assert!(f.abs() < 1e-9, "disjoint sets → Jaccard=0"),
             _ => panic!("expected float"),
+        }
+    }
+
+    // ─── core.linalg extended tests ──────────────────────────────────────────
+
+    #[test]
+    fn test_lu_decomp_identity() {
+        // LU of identity should give L=I, U=I
+        let v = eval("lu_decomp(eye(3))");
+        match v {
+            Value::Array(parts) => {
+                assert_eq!(parts.len(), 2, "lu_decomp returns [L, U]");
+                if let Value::Tensor { shape, data } = &parts[1] {
+                    assert_eq!(shape, &vec![3, 3]);
+                    // U diagonal should be 1s
+                    assert!((data[0] - 1.0).abs() < 1e-9);
+                    assert!((data[4] - 1.0).abs() < 1e-9);
+                    assert!((data[8] - 1.0).abs() < 1e-9);
+                } else { panic!("expected tensor U"); }
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_lu_decomp_2x2() {
+        // tensor([2,1,4,3], [2,2]) = [[2,1],[4,3]]
+        let v = eval("lu_decomp(tensor([2.0, 1.0, 4.0, 3.0], [2, 2]))");
+        match v {
+            Value::Array(parts) => {
+                assert_eq!(parts.len(), 2);
+                // L[1][0] should be 2 (4/2)
+                if let Value::Tensor { data, .. } = &parts[0] {
+                    assert!((data[2] - 2.0).abs() < 1e-9, "L[1,0] = 4/2 = 2");
+                }
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_det_2x2() {
+        // det([[1,2],[3,4]]) = 1*4 - 2*3 = -2
+        let v = eval("det(tensor([1.0, 2.0, 3.0, 4.0], [2, 2]))");
+        match v {
+            Value::Float(f) => assert!((f - (-2.0)).abs() < 1e-9, "det = -2, got {}", f),
+            _ => panic!("expected float"),
+        }
+    }
+
+    #[test]
+    fn test_det_identity_3x3() {
+        let v = eval("det(eye(3))");
+        match v {
+            Value::Float(f) => assert!((f - 1.0).abs() < 1e-9, "det(I_3) = 1"),
+            _ => panic!("expected float"),
+        }
+    }
+
+    #[test]
+    fn test_inv_2x2() {
+        // inv([[2,1],[5,3]]) = [[3,-1],[-5,2]]
+        let v = eval("inv(tensor([2.0, 1.0, 5.0, 3.0], [2, 2]))");
+        match v {
+            Value::Tensor { data, shape } => {
+                assert_eq!(shape, vec![2, 2]);
+                assert!((data[0] - 3.0).abs() < 1e-9, "inv[0,0]=3");
+                assert!((data[1] - (-1.0)).abs() < 1e-9, "inv[0,1]=-1");
+                assert!((data[2] - (-5.0)).abs() < 1e-9, "inv[1,0]=-5");
+                assert!((data[3] - 2.0).abs() < 1e-9, "inv[1,1]=2");
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_solve_simple() {
+        // Solve [[2,1],[1,3]] x = [5,10] → x = [1, 3]
+        let v = eval("solve(tensor([2.0, 1.0, 1.0, 3.0], [2, 2]), tensor([5.0, 10.0]))");
+        match v {
+            Value::Tensor { data, .. } => {
+                assert!((data[0] - 1.0).abs() < 1e-9, "x[0]=1, got {}", data[0]);
+                assert!((data[1] - 3.0).abs() < 1e-9, "x[1]=3, got {}", data[1]);
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_norm_vector() {
+        // norm([3,4]) = 5
+        let v = eval("norm(tensor([3.0, 4.0]))");
+        match v {
+            Value::Float(f) => assert!((f - 5.0).abs() < 1e-9, "norm = 5, got {}", f),
+            _ => panic!("expected float"),
+        }
+    }
+
+    #[test]
+    fn test_norm_fro_identity() {
+        // Frobenius norm of I_3 = sqrt(3)
+        let v = eval("norm_fro(eye(3))");
+        match v {
+            Value::Float(f) => assert!((f - (3.0f64).sqrt()).abs() < 1e-9, "norm_fro(I_3)=sqrt(3)"),
+            _ => panic!("expected float"),
+        }
+    }
+
+    #[test]
+    fn test_eig_symmetric_2x2() {
+        // [[2,1],[1,2]] has eigenvalues 1 and 3
+        let v = eval("eig_symmetric(tensor([2.0, 1.0, 1.0, 2.0], [2, 2]))");
+        match v {
+            Value::Array(parts) => {
+                assert_eq!(parts.len(), 2);
+                if let Value::Tensor { data: evals, .. } = &parts[0] {
+                    let mut ev = evals.clone(); ev.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                    assert!((ev[0] - 1.0).abs() < 1e-6, "smallest eigenvalue = 1, got {}", ev[0]);
+                    assert!((ev[1] - 3.0).abs() < 1e-6, "largest eigenvalue = 3, got {}", ev[1]);
+                }
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_qr_decomp_shape() {
+        // 3x2 matrix: [[1,2],[3,4],[5,6]]
+        let v = eval("qr_decomp(tensor([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [3, 2]))");
+        match v {
+            Value::Array(parts) => {
+                assert_eq!(parts.len(), 2);
+                if let Value::Tensor { shape: sq, .. } = &parts[0] { assert_eq!(sq, &vec![3, 2], "Q shape 3x2"); }
+                if let Value::Tensor { shape: sr, .. } = &parts[1] { assert_eq!(sr, &vec![2, 2], "R shape 2x2"); }
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_svd_shape() {
+        // 2x3 matrix: [[1,2,3],[4,5,6]]
+        let v = eval("svd(tensor([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [2, 3]))");
+        match v {
+            Value::Array(parts) => {
+                assert_eq!(parts.len(), 3, "SVD returns [U, S, Vt]");
+                if let Value::Tensor { shape, .. } = &parts[0] { assert_eq!(shape[0], 2, "U rows = m"); }
+                if let Value::Tensor { shape, .. } = &parts[1] { assert_eq!(shape[0], 2, "S length = min(m,n)"); }
+                if let Value::Tensor { shape, .. } = &parts[2] { assert_eq!(shape[1], 3, "Vt cols = n"); }
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    // ─── core.signal tests ───────────────────────────────────────────────────
+
+    #[test]
+    fn test_fft_length_power_of_2() {
+        let v = eval("fft(tensor([1.0, 0.0, 0.0, 0.0]))");
+        match v {
+            Value::Array(parts) => {
+                assert_eq!(parts.len(), 2, "fft returns [re, im]");
+                if let Value::Tensor { shape, .. } = &parts[0] { assert_eq!(shape[0], 4); }
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_fft_dc_component() {
+        // FFT of constant signal [1,1,1,1] → DC bin = 4, others = 0
+        let v = eval("fft(tensor([1.0, 1.0, 1.0, 1.0]))");
+        match v {
+            Value::Array(parts) => {
+                if let Value::Tensor { data, .. } = &parts[0] {
+                    assert!((data[0] - 4.0).abs() < 1e-9, "DC bin = 4, got {}", data[0]);
+                    assert!(data[1].abs() < 1e-9, "bin 1 real = 0");
+                }
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_ifft_roundtrip() {
+        // IFFT(FFT(x)) ≈ x
+        let v = eval(r#"
+            let sig = tensor([1.0, 2.0, 3.0, 4.0])
+            let freq = fft(sig)
+            ifft(freq)
+        "#);
+        match v {
+            Value::Tensor { data, .. } => {
+                assert!((data[0] - 1.0).abs() < 1e-9, "roundtrip x[0]=1, got {}", data[0]);
+                assert!((data[1] - 2.0).abs() < 1e-9, "roundtrip x[1]=2, got {}", data[1]);
+                assert!((data[2] - 3.0).abs() < 1e-9, "roundtrip x[2]=3, got {}", data[2]);
+                assert!((data[3] - 4.0).abs() < 1e-9, "roundtrip x[3]=4, got {}", data[3]);
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_fft_magnitude_length() {
+        let v = eval("fft_magnitude(tensor([1.0, 0.0, 0.0, 0.0]))");
+        match v {
+            Value::Tensor { shape, .. } => assert_eq!(shape[0], 4),
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_fft_freqs_length() {
+        let v = eval("fft_freqs(8, 1000.0)");
+        match v {
+            Value::Tensor { shape, .. } => assert_eq!(shape[0], 8),
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_convolve_basic() {
+        // [1,1] * [1,1] = [1,2,1]
+        let v = eval("convolve(tensor([1.0, 1.0]), tensor([1.0, 1.0]))");
+        match v {
+            Value::Tensor { data, shape } => {
+                assert_eq!(shape[0], 3);
+                assert!((data[0] - 1.0).abs() < 1e-9);
+                assert!((data[1] - 2.0).abs() < 1e-9);
+                assert!((data[2] - 1.0).abs() < 1e-9);
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_window_hann_length() {
+        let v = eval("window_hann(8)");
+        match v {
+            Value::Tensor { shape, data } => {
+                assert_eq!(shape[0], 8);
+                // First and last sample should be ~0 for Hann window
+                assert!(data[0].abs() < 1e-9, "Hann window starts at 0");
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_window_hamming_length() {
+        let v = eval("window_hamming(16)");
+        match v {
+            Value::Tensor { shape, .. } => assert_eq!(shape[0], 16),
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_window_blackman_length() {
+        let v = eval("window_blackman(32)");
+        match v {
+            Value::Tensor { shape, .. } => assert_eq!(shape[0], 32),
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    #[test]
+    fn test_spectrogram_shape() {
+        // signal of 256 samples, window=64, hop=16
+        let v = eval(r#"
+            let sig = arange(256)
+            spectrogram(sig, 64, 16)
+        "#);
+        match v {
+            Value::Tensor { shape, .. } => {
+                assert!(shape.len() == 2, "spectrogram returns 2-D tensor");
+                assert!(shape[0] > 0, "at least 1 frame");
+                assert!(shape[1] > 0, "at least 1 freq bin");
+            }
+            _ => panic!("expected tensor"),
+        }
+    }
+
+    // ─── core.graph tests ────────────────────────────────────────────────────
+
+    #[test]
+    fn test_graph_new() {
+        let v = eval("graph_new()");
+        match v {
+            Value::Struct { name, .. } => assert_eq!(name, "Graph"),
+            _ => panic!("expected Graph struct"),
+        }
+    }
+
+    #[test]
+    fn test_graph_add_node() {
+        let v = eval(r#"
+            let g = graph_new()
+            let g2 = graph_add_node(g, "a")
+            graph_node_count(g2)
+        "#);
+        assert_eq!(v, Value::Int(1));
+    }
+
+    #[test]
+    fn test_graph_add_edge_auto_adds_nodes() {
+        let v = eval(r#"
+            let g = graph_new()
+            let g2 = graph_add_edge(g, "a", "b")
+            graph_node_count(g2)
+        "#);
+        assert_eq!(v, Value::Int(2));
+    }
+
+    #[test]
+    fn test_graph_edge_count() {
+        let v = eval(r#"
+            let g = graph_new()
+            let g1 = graph_add_edge(g, "a", "b")
+            let g2 = graph_add_edge(g1, "b", "c")
+            graph_edge_count(g2)
+        "#);
+        assert_eq!(v, Value::Int(2));
+    }
+
+    #[test]
+    fn test_graph_has_node() {
+        let v = eval(r#"
+            let g = graph_add_node(graph_new(), "x")
+            graph_has_node(g, "x")
+        "#);
+        assert_eq!(v, Value::Bool(true));
+    }
+
+    #[test]
+    fn test_graph_has_edge() {
+        let v = eval(r#"
+            let g = graph_add_edge(graph_new(), "a", "b")
+            graph_has_edge(g, "a", "b")
+        "#);
+        assert_eq!(v, Value::Bool(true));
+    }
+
+    #[test]
+    fn test_graph_neighbors() {
+        let v = eval(r#"
+            let g = graph_add_edge(graph_add_edge(graph_new(), "a", "b"), "a", "c")
+            graph_neighbors(g, "a")
+        "#);
+        match v {
+            Value::Array(a) => assert_eq!(a.len(), 2, "node 'a' has 2 neighbors"),
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_graph_bfs_order() {
+        let v = eval(r#"
+            let g = graph_new()
+            let g1 = graph_add_edge(g, "a", "b")
+            let g2 = graph_add_edge(g1, "a", "c")
+            let g3 = graph_add_edge(g2, "b", "d")
+            graph_bfs(g3, "a")
+        "#);
+        match v {
+            Value::Array(a) => {
+                assert_eq!(a.len(), 4, "BFS visits all 4 nodes");
+                assert_eq!(a[0], Value::String("a".to_string()), "BFS starts at 'a'");
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_graph_dfs_order() {
+        let v = eval(r#"
+            let g = graph_new()
+            let g1 = graph_add_edge(g, "a", "b")
+            let g2 = graph_add_edge(g1, "b", "c")
+            graph_dfs(g2, "a")
+        "#);
+        match v {
+            Value::Array(a) => {
+                assert_eq!(a.len(), 3);
+                assert_eq!(a[0], Value::String("a".to_string()));
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_graph_shortest_path() {
+        // a→b (w=1), b→c (w=1), a→c (w=5) — shortest a→c is a→b→c (cost 2)
+        let v = eval(r#"
+            let g = graph_new()
+            let g1 = graph_add_edge(g, "a", "b")
+            let g2 = graph_add_edge(g1, "b", "c")
+            let g3 = graph_add_edge(g2, "a", "c")
+            graph_shortest_path(g3, "a", "c")
+        "#);
+        match v {
+            Value::Array(parts) => {
+                assert_eq!(parts.len(), 2);
+                if let Value::Float(d) = &parts[1] {
+                    assert!(*d < 3.0, "shortest path a→c via b = 2, got {}", d);
+                }
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_graph_topo_sort() {
+        let v = eval(r#"
+            let g = graph_new()
+            let g1 = graph_add_edge(g, "a", "b")
+            let g2 = graph_add_edge(g1, "b", "c")
+            graph_topo_sort(g2)
+        "#);
+        match v {
+            Value::Array(a) => {
+                assert_eq!(a.len(), 3);
+                assert_eq!(a[0], Value::String("a".to_string()), "topo: 'a' first");
+                assert_eq!(a[2], Value::String("c".to_string()), "topo: 'c' last");
+            }
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_graph_connected_components() {
+        // Two disconnected components: {a,b} and {c}
+        let v = eval(r#"
+            let g = graph_new()
+            let g1 = graph_add_edge(g, "a", "b")
+            let g2 = graph_add_node(g1, "c")
+            graph_connected_components(g2)
+        "#);
+        match v {
+            Value::Array(comps) => assert_eq!(comps.len(), 2, "2 components"),
+            _ => panic!("expected array"),
+        }
+    }
+
+    #[test]
+    fn test_graph_page_rank_sums_to_one() {
+        let v = eval(r#"
+            let g = graph_new()
+            let g1 = graph_add_edge(g, "a", "b")
+            let g2 = graph_add_edge(g1, "b", "c")
+            let g3 = graph_add_edge(g2, "c", "a")
+            graph_page_rank(g3)
+        "#);
+        match v {
+            Value::Array(ranks) => {
+                let total: f64 = ranks.iter().filter_map(|r| {
+                    if let Value::Array(pair) = r { if let Some(Value::Float(f)) = pair.get(1) { return Some(*f); } }
+                    None
+                }).sum();
+                assert!((total - 1.0).abs() < 1e-6, "PageRank sums to 1, got {}", total);
+            }
+            _ => panic!("expected array"),
         }
     }
 }

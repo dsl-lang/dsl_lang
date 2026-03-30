@@ -4,6 +4,69 @@ This file records architectural and language design decisions with rationale. Ne
 
 ---
 
+## 2026-03-30: v1.6.0 — core.linalg extended, core.signal, core.graph
+
+**Decision:** Add three new stdlib packages that strengthen the UNIQUENESS.md claims and fill genuine gaps compared to Python/Julia/R.
+
+### core.linalg extended (9 new builtins)
+
+**Rationale:** The existing `core.linalg` only had 4 builtins (`matmul`, `dot`, `transpose`, `eye`). UNIQUENESS.md claims compile-time shape checking for matrix operations, but with no `solve`, `inv`, or `det` the claim was thin. The extended package makes the story real.
+
+**Builtins added:**
+- `lu_decomp(A)` → `[L, U]` — Doolittle LU factorisation (square matrices)
+- `qr_decomp(A)` → `[Q, R]` — modified Gram-Schmidt QR (rectangular matrices)
+- `svd(A)` → `[U, S, Vt]` — thin SVD via Jacobi one-sided iteration on A^T A
+- `solve(A, b)` → `x` — Gaussian elimination with partial pivoting
+- `det(A)` → float — determinant via LU with pivoting
+- `inv(A)` → tensor — matrix inverse via Gauss-Jordan
+- `norm(x)` → float — Euclidean/Frobenius norm (1-D or 2-D)
+- `norm_fro(A)` → float — explicit Frobenius norm (alias for clarity)
+- `eig_symmetric(A)` → `[eigenvalues, eigenvectors]` — Jacobi iteration (symmetric only)
+
+**Implementation:** Pure Rust, zero new dependencies. Jacobi eigendecomposition shared between `svd` and `eig_symmetric` via the `jacobi_eigen()` helper.
+
+### core.signal (10 builtins)
+
+**Rationale:** No Python/Julia/R ships signal processing in a compiled stdlib. This is a genuine differentiator for audio ML, time-series, and sensor data workloads. Python requires `scipy.signal` (separate install); R requires `signal`; Julia requires `DSP.jl`.
+
+**Builtins added:**
+- `fft(signal)` → `[re_tensor, im_tensor]` — Cooley-Tukey radix-2 DIT FFT (zero-pads to next power of 2)
+- `ifft([re, im])` → tensor — inverse FFT (caller gets real part, normalized)
+- `fft_magnitude(signal)` → tensor — magnitude spectrum in one call
+- `fft_freqs(n, sample_rate)` → tensor — frequency bin values
+- `convolve(a, b)` → tensor — 1-D full discrete convolution
+- `correlate(a, b)` → tensor — 1-D full cross-correlation (convolve with reversed kernel)
+- `window_hann(n)` → tensor — Hann window of length n
+- `window_hamming(n)` → tensor — Hamming window
+- `window_blackman(n)` → tensor — Blackman window
+- `spectrogram(signal, window_size?, hop_size?)` → tensor — STFT magnitude spectrogram (2-D)
+
+**Implementation:** Cooley-Tukey FFT in pure Rust (`fft_inplace`), `next_pow2` helper. Zero new dependencies.
+
+### core.graph (16 builtins)
+
+**Rationale:** Graph algorithms are needed for GNNs, dependency resolution, and tree algorithms. Python requires `networkx` (separate package); Rust requires `petgraph`. DSL-Lang ships graph primitives in the stdlib with zero new dependencies.
+
+**Representation:** Graphs are stored as `Value::Struct { name: "Graph", fields: { nodes: Array[String], edges: Array[Array[String, String, Float]] }}`. Immutable-update style — all mutating operations return a new graph. This fits the existing functional paradigm.
+
+**Builtins added:**
+- `graph_new()` — empty directed graph
+- `graph_add_node(g, id)` / `graph_add_edge(g, from, to)` — structural operations (auto-add nodes)
+- `graph_nodes(g)` / `graph_edges(g)` — accessors
+- `graph_has_node(g, id)` / `graph_has_edge(g, from, to)` — membership tests
+- `graph_node_count(g)` / `graph_edge_count(g)` — counts
+- `graph_neighbors(g, node)` — direct successors
+- `graph_bfs(g, start)` — BFS traversal order
+- `graph_dfs(g, start)` — DFS traversal order (iterative)
+- `graph_shortest_path(g, from, to)` → `[path, distance]` — Dijkstra
+- `graph_topo_sort(g)` — Kahn's algorithm; errors on cycle
+- `graph_connected_components(g)` — BFS over undirected adjacency
+- `graph_page_rank(g, damping?)` — power iteration (100 steps, default damping=0.85)
+
+**Test count:** 381 passing (354 + 27 new).
+
+---
+
 ## 2026-03-28: LLVM codegen — float array support and push() builtin
 
 **Decision:** Extend LLVM codegen to fully support `float` arrays and the `push()` builtin, enabling the linear regression demo to compile to native code and run ~4.5x faster than Python.

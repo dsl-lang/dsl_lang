@@ -279,6 +279,21 @@ DSL-Lang aims to be the **go-to language for data science and machine learning**
 
 ---
 
+### v1.6.0 — Advanced Math, Signal Processing, and Graph Algorithms
+
+**Status:** Complete
+**Released:** 2026-03-30
+
+| Feature | Status |
+|---|---|
+| `core.linalg` extended — LU, QR, SVD, solve, det, inv, norm, eig (9 new builtins) | **Done** |
+| `core.signal` — FFT, IFFT, convolve, correlate, window functions, spectrogram (10 builtins) | **Done** |
+| `core.graph` — BFS, DFS, Dijkstra, topo sort, PageRank, connected components (16 builtins) | **Done** |
+| All pure Rust, zero new Cargo dependencies | **Done** |
+| 381 total tests (+27 new) | **Done** |
+
+---
+
 ## Competitive Positioning
 
 | | DSL-Lang | Python | Julia | Rust | R |

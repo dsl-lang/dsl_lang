@@ -1204,6 +1204,133 @@ impl InferCtx {
             });
         }
 
+        // ─── core.linalg extended (v1.6.0) ──────────────────────────────────
+        // tensor -> [tensor, tensor]  (LU: returns [L, U])
+        for name in &["lu_decomp", "qr_decomp"] {
+            let v = self.gen.fresh_id();
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![v], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Var(v)],
+                           Box::new(Ty::Array(Box::new(Ty::Var(v))))),
+            });
+        }
+        // tensor -> [tensor, tensor, tensor]  (SVD: U, S, Vt)
+        {
+            let v = self.gen.fresh_id();
+            self.env.bind("svd".to_string(), TypeScheme {
+                quantified: vec![v], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Var(v)],
+                           Box::new(Ty::Array(Box::new(Ty::Var(v))))),
+            });
+        }
+        // (tensor, tensor) -> tensor  (solve Ax=b)
+        {
+            let v = self.gen.fresh_id();
+            self.env.bind("solve".to_string(), TypeScheme {
+                quantified: vec![v], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Var(v), Ty::Var(v)], Box::new(Ty::Var(v))),
+            });
+        }
+        // tensor -> float  (det, norm, norm_fro)
+        for name in &["det", "norm", "norm_fro"] {
+            let v = self.gen.fresh_id();
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![v], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Var(v)], Box::new(Ty::Float)),
+            });
+        }
+        // tensor -> tensor  (inv)
+        {
+            let v = self.gen.fresh_id();
+            self.env.bind("inv".to_string(), TypeScheme {
+                quantified: vec![v], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Var(v)], Box::new(Ty::Var(v))),
+            });
+        }
+        // tensor -> [eigenvalues_tensor, eigenvectors_tensor]
+        {
+            let v = self.gen.fresh_id();
+            self.env.bind("eig_symmetric".to_string(), TypeScheme {
+                quantified: vec![v], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Var(v)],
+                           Box::new(Ty::Array(Box::new(Ty::Var(v))))),
+            });
+        }
+
+        // ─── core.signal (v1.6.0) ───────────────────────────────────────────
+        // tensor -> tensor
+        for name in &["fft", "ifft", "fft_magnitude"] {
+            let v = self.gen.fresh_id();
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![v], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Var(v)], Box::new(Ty::Var(v))),
+            });
+        }
+        // (tensor, float) -> tensor  (fft_freqs: n_samples, sample_rate)
+        {
+            let v = self.gen.fresh_id();
+            self.env.bind("fft_freqs".to_string(), TypeScheme {
+                quantified: vec![v], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Int, Ty::Float], Box::new(Ty::Var(v))),
+            });
+        }
+        // (tensor, tensor) -> tensor
+        for name in &["convolve", "correlate"] {
+            let v = self.gen.fresh_id();
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![v], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Var(v), Ty::Var(v)], Box::new(Ty::Var(v))),
+            });
+        }
+        // int -> tensor  (window functions: generate window of length n)
+        for name in &["window_hann", "window_hamming", "window_blackman"] {
+            let v = self.gen.fresh_id();
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![v], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Int], Box::new(Ty::Var(v))),
+            });
+        }
+        // spectrogram: tensor -> [tensor, tensor, tensor] (times, freqs, power)
+        {
+            let v = self.gen.fresh_id();
+            self.env.bind("spectrogram".to_string(), TypeScheme {
+                quantified: vec![v], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Var(v)],
+                           Box::new(Ty::Array(Box::new(Ty::Var(v))))),
+            });
+        }
+
+        // ─── core.graph (v1.6.0) ────────────────────────────────────────────
+        // () -> graph (represented as Struct)
+        {
+            let v = self.gen.fresh_id();
+            self.env.bind("graph_new".to_string(), TypeScheme {
+                quantified: vec![v], shape_quantified: vec![],
+                ty: Ty::Fn(vec![], Box::new(Ty::Var(v))),
+            });
+        }
+        // (graph, string) -> graph  (add_node, etc.)
+        for name in &["graph_add_node", "graph_nodes", "graph_edges",
+                      "graph_topo_sort", "graph_connected_components",
+                      "graph_page_rank", "graph_node_count", "graph_edge_count"] {
+            let v = self.gen.fresh_id();
+            let w = self.gen.fresh_id();
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![v, w], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Var(v)], Box::new(Ty::Var(w))),
+            });
+        }
+        // (graph, string, string) -> graph
+        for name in &["graph_add_edge", "graph_bfs", "graph_dfs", "graph_neighbors",
+                      "graph_has_node", "graph_has_edge", "graph_shortest_path"] {
+            let v = self.gen.fresh_id();
+            let w = self.gen.fresh_id();
+            self.env.bind(name.to_string(), TypeScheme {
+                quantified: vec![v, w], shape_quantified: vec![],
+                ty: Ty::Fn(vec![Ty::Var(v), Ty::Str], Box::new(Ty::Var(w))),
+            });
+        }
+
         // ─── core.crypto ────────────────────────────────────────────────────
         // string -> string  (hash/encode functions)
         for name in &["sha256","sha512","md5","base64_encode","base64_decode",
