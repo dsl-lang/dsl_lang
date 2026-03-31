@@ -15,8 +15,16 @@ for f in demo/*.dsl; do
     ./target/release/dsl-lang "$f"
 done
 
+# Run individual demos by topic:
+dsl-lang demo/08_signal_graph.dsl        # core.signal + core.graph (v1.6.0)
+dsl-lang demo/09_advanced_linalg.dsl     # core.linalg extended — LU/QR/SVD/eig (v1.6.0)
+dsl-lang demo/10_interp_sparse_color.dsl # core.interp + core.sparse + core.color (v1.7.0)
+
 # If dsl-lang is on your PATH (installed via Homebrew / curl|sh installer):
 dsl-lang demo/07_ml_linear_regression.dsl
+
+# Install dsl-lang to PATH (if not already installed):
+cargo install --path .
 
 
 ── Windows (PowerShell) ──────────────────────────────────────────────────────
@@ -33,5 +41,13 @@ foreach ($f in Get-ChildItem demo\*.dsl | Sort-Object Name) {
     .\target\release\dsl-lang.exe $f.FullName
 }
 
+# Run individual demos by topic:
+dsl-lang demo\08_signal_graph.dsl        # core.signal + core.graph (v1.6.0)
+dsl-lang demo\09_advanced_linalg.dsl     # core.linalg extended — LU/QR/SVD/eig (v1.6.0)
+dsl-lang demo\10_interp_sparse_color.dsl # core.interp + core.sparse + core.color (v1.7.0)
+
 # If dsl-lang is on your PATH (installed via Winget / Chocolatey installer):
 dsl-lang demo\07_ml_linear_regression.dsl
+
+# Install dsl-lang to PATH (if not already installed):
+cargo install --path .

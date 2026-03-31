@@ -1,6 +1,6 @@
 # DSL-Lang — What Makes It Unique
 
-**Last updated:** 2026-03-27 (v1.5.0)
+**Last updated:** 2026-03-31 (v1.7.0)
 
 This document tracks the features and design decisions that differentiate DSL-Lang from all other languages in the data science and machine learning space. It is updated every time a relevant feature is added, changed, or removed (see Uniqueness Rule in `CLAUDE.md`).
 
@@ -29,6 +29,8 @@ DSL-Lang's `grad()` is parsed as a first-class expression. Higher-order derivati
 | Rust | `ndarray` crate; no native tensor type |
 
 DSL-Lang's type system has dedicated `TensorType(elem, dims)` nodes. `matmul(a, b)` is shape-checked at type-inference time — dimension mismatches are caught before the program runs.
+
+The extended `core.linalg` package (v1.6.0) adds `lu_decomp`, `qr_decomp`, `svd`, `solve`, `det`, `inv`, `norm`, `norm_fro`, and `eig_symmetric` — all pure Rust, zero new dependencies. This makes DSL-Lang the only language in the DS/ML space that ships a full linear algebra suite (including SVD and eigendecomposition) as part of the base language install.
 
 ### 1.3 GPU Dispatch as a Language Annotation
 
@@ -77,6 +79,66 @@ DSL-Lang ships NLP primitives in the standard library, compiled to native code.
 ### 2.3 Regex Guarantee: Linear Time
 
 `core.regex` is backed by Rust's `regex` crate (RE2-compatible). This is a **language guarantee**: no DSL-Lang regex can exhibit catastrophic backtracking (ReDoS). Python's `re` module uses a backtracking engine and is vulnerable to ReDoS. This matters for any application processing user-supplied text.
+
+### 2.4 Signal Processing in a Compiled Stdlib (v1.6.0)
+
+| Language | Signal processing |
+|---|---|
+| **DSL-Lang** | `core.signal` — FFT, IFFT, convolve, correlate, window functions, spectrogram — all compiled |
+| Python | `scipy.signal` — separate package, Python/C extension |
+| Julia | `DSP.jl` — separate package |
+| Rust | `rustfft`, `dsp` crates — separate dependencies |
+| R | `signal` package — separate install |
+
+`core.signal` ships a full short-time Fourier transform pipeline: `fft` → `window_hann/hamming/blackman` → `spectrogram`. FFT output integrates directly with `core.nn` (e.g., `linear(fft_magnitude(audio), W, b)` for audio classification). No dtype conversion, no package install.
+
+### 2.6 Interpolation in a Compiled Stdlib (v1.7.0)
+
+| Language | Interpolation |
+|---|---|
+| **DSL-Lang** | `core.interp` — linear, nearest, cubic spline, bilinear, resample, smoothstep — compiled |
+| Python | `scipy.interpolate` — separate package |
+| Julia | `Interpolations.jl` — separate package |
+| Rust | `interp` crate — separate dependency |
+| R | `approx()` built-in, but `splinefun()` is limited; `akima` separate |
+
+`core.interp` ships a natural cubic spline (Thomas algorithm, O(n)) that integrates directly with tensors: `interp_resample(fft_magnitude(signal), 4)` upsamples an FFT result in a single pipeline expression. No dtype conversion, no package install.
+
+### 2.7 Sparse Matrices in a Compiled Stdlib (v1.7.0)
+
+| Language | Sparse matrices |
+|---|---|
+| **DSL-Lang** | `core.sparse` — COO format, set/get/to_dense/from_dense/add/scale/transpose/matmul_dense — compiled |
+| Python | `scipy.sparse` — separate package (~15MB, C extension) |
+| Julia | `SparseArrays.jl` — separate package |
+| Rust | `sprs` crate — separate dependency |
+| R | `Matrix` package — separate install |
+
+Sparse matrices are essential for GNN adjacency, TF-IDF feature matrices, and large-scale recommendation systems. `sparse_matmul_dense(sp, vec)` operates directly on DSL-Lang tensors — the result feeds into `linear`, `softmax`, or any other `core.nn` function with no conversion.
+
+### 2.8 Color Science in a Compiled Stdlib (v1.7.0)
+
+| Language | Color science |
+|---|---|
+| **DSL-Lang** | `core.color` — RGB↔HSV↔L\*a\*b\*, hex, normalize, grayscale, blend — compiled |
+| Python | `colorsys` (partial, no Lab), `colormath` / `scikit-image` — separate packages |
+| Julia | `Colors.jl` — separate package |
+| Rust | `palette` crate — separate dependency |
+| R | `colorspace` package — separate install |
+
+`color_grayscale_tensor(img)` accepts shape `[H, W, 3]` and returns `[H, W]` — a full CV preprocessing step in one call. `color_normalize(img) |> color_brightness(factor=1.2)` works as a pipeline. No `pip install`, no dtype cast.
+
+### 2.5 Graph Algorithms in a Compiled Stdlib (v1.6.0)
+
+| Language | Graph algorithms |
+|---|---|
+| **DSL-Lang** | `core.graph` — BFS, DFS, Dijkstra, topological sort, PageRank, connected components — compiled |
+| Python | `networkx` — separate package (~1MB, pure Python) |
+| Julia | `Graphs.jl` — separate package |
+| Rust | `petgraph` crate — separate dependency |
+| R | `igraph` — separate package |
+
+Graph algorithms are critical for GNN preprocessing, dependency resolution, and pipeline DAGs. DSL-Lang is the only language in the DS/ML space where `graph_bfs`, `graph_page_rank`, and `graph_topo_sort` work without installing anything extra.
 
 ### 2.4 Pure-Rust Crypto — Zero Native Dependencies
 
@@ -189,7 +251,13 @@ In Python's ecosystem, each of these is a separate project (`black`, `ruff`, `py
 |---|---|---|---|---|---|
 | `grad()` as a keyword | **Yes** | Library | Library/macro | Library | No |
 | Tensor shape types | **Yes** (compile-time) | No | Partial | No | No |
+| Full linalg stdlib (SVD, eig, solve) | **Yes** (no install) | `numpy` (separate) | `LinearAlgebra.jl` (separate) | `ndarray-linalg` | `base` (partial) |
 | `@gpu` in grammar | **Yes** | Library decorator | Macro | Library | No |
+| Signal processing in compiled stdlib | **Yes** (no install) | `scipy.signal` | `DSP.jl` | `rustfft` | `signal` pkg |
+| Graph algorithms in compiled stdlib | **Yes** (no install) | `networkx` | `Graphs.jl` | `petgraph` | `igraph` |
+| Interpolation in compiled stdlib | **Yes** (no install) | `scipy.interpolate` | `Interpolations.jl` | `interp` crate | Partial (`approx`) |
+| Sparse matrices in compiled stdlib | **Yes** (no install) | `scipy.sparse` | `SparseArrays.jl` | `sprs` crate | `Matrix` pkg |
+| Color science in compiled stdlib | **Yes** (no install) | `colormath`/`scikit-image` | `Colors.jl` | `palette` crate | `colorspace` pkg |
 | TF-IDF → native Tensor | **Yes** | Conversion needed | N/A | N/A | N/A |
 | Linear-time regex guarantee | **Yes** | No | No | Yes (via crate) | No |
 | Single seed for all randomness | **Yes** | No (4 seeds) | Partial | N/A | Partial |

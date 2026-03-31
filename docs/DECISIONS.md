@@ -4,6 +4,99 @@ This file records architectural and language design decisions with rationale. Ne
 
 ---
 
+## 2026-03-31: v1.7.0 — core.interp, core.sparse, core.color
+
+**Decision:** Add three new stdlib packages targeting computer vision preprocessing, numerical methods, and ML data pipelines — all areas where Python requires separate installs.
+
+### core.interp (12 builtins)
+
+**Rationale:** Interpolation is ubiquitous in DS/ML: signal upsampling, data imputation, texture mapping, animation curves. Python requires `scipy.interpolate`; Julia requires `Interpolations.jl`. Shipping a natural cubic spline (Thomas tridiagonal algorithm, O(n)) and bilinear interpolation makes DSL-Lang usable for sensor fusion and image resizing without any external package.
+
+**Key design:** `interp_resample(signal, factor)` returns a `Value::Tensor`, so it pipelines directly into `fft_magnitude`, `linear`, and other tensor consumers. `interp_cubic_arr(xs, ys, xq)` does the same for bulk query points.
+
+**Implementation:** Pure Rust, zero new dependencies. Thomas algorithm for natural cubic spline. `interp_smoothstep` follows the GLSL `smoothstep` specification.
+
+### core.sparse (14 builtins)
+
+**Rationale:** Sparse matrices are the foundation of TF-IDF weight matrices (connecting `core.text` output to ML layers), GNN adjacency matrices (connecting `core.graph` to `core.nn`), and large-scale recommendation systems. Python requires `scipy.sparse` (~15MB C extension). Shipping COO sparse in stdlib makes the `core.text` → sparse → `core.nn` pipeline zero-install.
+
+**Key design:** Immutable-update style (`sparse_set` returns a new sparse, like `graph_add_node`) matches the `core.graph` pattern. `sparse_matmul_dense(sp, vec)` returns `Value::Tensor` for direct use in neural network layers.
+
+**Implementation:** Stored as `Value::Struct { "Sparse", {rows, cols, data: [[r,c,v], ...]} }`. Zero new dependencies.
+
+### core.color (14 builtins)
+
+**Rationale:** Computer vision is a major ML workload. Color preprocessing (normalize, convert color spaces, extract luma) is done on every image batch. Python requires `scikit-image` or `colormath` for Lab conversions; neither ships with any other DS language stdlib. DSL-Lang is the first compiled language to ship RGB↔HSV↔CIE L*a*b* in the base install.
+
+**Key design:** `color_grayscale_tensor(img)` accepts any tensor with last dim = 3, applies ITU-R BT.601 luma, and removes the channel axis — so `reshape(pixels, [H,W,3]) |> color_grayscale_tensor()` is a one-liner. All tensor operations preserve shape and return `Value::Tensor` directly usable in `core.nn`.
+
+**Implementation:** sRGB linearization + gamma correction for accurate Lab. HSV uses `rem_euclid(360.0)` for correct hue wraparound. Zero new dependencies.
+
+---
+
+## 2026-03-30: v1.6.0 — core.linalg extended, core.signal, core.graph
+
+**Decision:** Add three new stdlib packages that strengthen the UNIQUENESS.md claims and fill genuine gaps compared to Python/Julia/R.
+
+### core.linalg extended (9 new builtins)
+
+**Rationale:** The existing `core.linalg` only had 4 builtins (`matmul`, `dot`, `transpose`, `eye`). UNIQUENESS.md claims compile-time shape checking for matrix operations, but with no `solve`, `inv`, or `det` the claim was thin. The extended package makes the story real.
+
+**Builtins added:**
+- `lu_decomp(A)` → `[L, U]` — Doolittle LU factorisation (square matrices)
+- `qr_decomp(A)` → `[Q, R]` — modified Gram-Schmidt QR (rectangular matrices)
+- `svd(A)` → `[U, S, Vt]` — thin SVD via Jacobi one-sided iteration on A^T A
+- `solve(A, b)` → `x` — Gaussian elimination with partial pivoting
+- `det(A)` → float — determinant via LU with pivoting
+- `inv(A)` → tensor — matrix inverse via Gauss-Jordan
+- `norm(x)` → float — Euclidean/Frobenius norm (1-D or 2-D)
+- `norm_fro(A)` → float — explicit Frobenius norm (alias for clarity)
+- `eig_symmetric(A)` → `[eigenvalues, eigenvectors]` — Jacobi iteration (symmetric only)
+
+**Implementation:** Pure Rust, zero new dependencies. Jacobi eigendecomposition shared between `svd` and `eig_symmetric` via the `jacobi_eigen()` helper.
+
+### core.signal (10 builtins)
+
+**Rationale:** No Python/Julia/R ships signal processing in a compiled stdlib. This is a genuine differentiator for audio ML, time-series, and sensor data workloads. Python requires `scipy.signal` (separate install); R requires `signal`; Julia requires `DSP.jl`.
+
+**Builtins added:**
+- `fft(signal)` → `[re_tensor, im_tensor]` — Cooley-Tukey radix-2 DIT FFT (zero-pads to next power of 2)
+- `ifft([re, im])` → tensor — inverse FFT (caller gets real part, normalized)
+- `fft_magnitude(signal)` → tensor — magnitude spectrum in one call
+- `fft_freqs(n, sample_rate)` → tensor — frequency bin values
+- `convolve(a, b)` → tensor — 1-D full discrete convolution
+- `correlate(a, b)` → tensor — 1-D full cross-correlation (convolve with reversed kernel)
+- `window_hann(n)` → tensor — Hann window of length n
+- `window_hamming(n)` → tensor — Hamming window
+- `window_blackman(n)` → tensor — Blackman window
+- `spectrogram(signal, window_size?, hop_size?)` → tensor — STFT magnitude spectrogram (2-D)
+
+**Implementation:** Cooley-Tukey FFT in pure Rust (`fft_inplace`), `next_pow2` helper. Zero new dependencies.
+
+### core.graph (16 builtins)
+
+**Rationale:** Graph algorithms are needed for GNNs, dependency resolution, and tree algorithms. Python requires `networkx` (separate package); Rust requires `petgraph`. DSL-Lang ships graph primitives in the stdlib with zero new dependencies.
+
+**Representation:** Graphs are stored as `Value::Struct { name: "Graph", fields: { nodes: Array[String], edges: Array[Array[String, String, Float]] }}`. Immutable-update style — all mutating operations return a new graph. This fits the existing functional paradigm.
+
+**Builtins added:**
+- `graph_new()` — empty directed graph
+- `graph_add_node(g, id)` / `graph_add_edge(g, from, to)` — structural operations (auto-add nodes)
+- `graph_nodes(g)` / `graph_edges(g)` — accessors
+- `graph_has_node(g, id)` / `graph_has_edge(g, from, to)` — membership tests
+- `graph_node_count(g)` / `graph_edge_count(g)` — counts
+- `graph_neighbors(g, node)` — direct successors
+- `graph_bfs(g, start)` — BFS traversal order
+- `graph_dfs(g, start)` — DFS traversal order (iterative)
+- `graph_shortest_path(g, from, to)` → `[path, distance]` — Dijkstra
+- `graph_topo_sort(g)` — Kahn's algorithm; errors on cycle
+- `graph_connected_components(g)` — BFS over undirected adjacency
+- `graph_page_rank(g, damping?)` — power iteration (100 steps, default damping=0.85)
+
+**Test count:** 381 passing (354 + 27 new).
+
+---
+
 ## 2026-03-28: LLVM codegen — float array support and push() builtin
 
 **Decision:** Extend LLVM codegen to fully support `float` arrays and the `push()` builtin, enabling the linear regression demo to compile to native code and run ~4.5x faster than Python.
