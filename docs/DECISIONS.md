@@ -4,6 +4,36 @@ This file records architectural and language design decisions with rationale. Ne
 
 ---
 
+## 2026-03-31: v1.7.0 — core.interp, core.sparse, core.color
+
+**Decision:** Add three new stdlib packages targeting computer vision preprocessing, numerical methods, and ML data pipelines — all areas where Python requires separate installs.
+
+### core.interp (12 builtins)
+
+**Rationale:** Interpolation is ubiquitous in DS/ML: signal upsampling, data imputation, texture mapping, animation curves. Python requires `scipy.interpolate`; Julia requires `Interpolations.jl`. Shipping a natural cubic spline (Thomas tridiagonal algorithm, O(n)) and bilinear interpolation makes DSL-Lang usable for sensor fusion and image resizing without any external package.
+
+**Key design:** `interp_resample(signal, factor)` returns a `Value::Tensor`, so it pipelines directly into `fft_magnitude`, `linear`, and other tensor consumers. `interp_cubic_arr(xs, ys, xq)` does the same for bulk query points.
+
+**Implementation:** Pure Rust, zero new dependencies. Thomas algorithm for natural cubic spline. `interp_smoothstep` follows the GLSL `smoothstep` specification.
+
+### core.sparse (14 builtins)
+
+**Rationale:** Sparse matrices are the foundation of TF-IDF weight matrices (connecting `core.text` output to ML layers), GNN adjacency matrices (connecting `core.graph` to `core.nn`), and large-scale recommendation systems. Python requires `scipy.sparse` (~15MB C extension). Shipping COO sparse in stdlib makes the `core.text` → sparse → `core.nn` pipeline zero-install.
+
+**Key design:** Immutable-update style (`sparse_set` returns a new sparse, like `graph_add_node`) matches the `core.graph` pattern. `sparse_matmul_dense(sp, vec)` returns `Value::Tensor` for direct use in neural network layers.
+
+**Implementation:** Stored as `Value::Struct { "Sparse", {rows, cols, data: [[r,c,v], ...]} }`. Zero new dependencies.
+
+### core.color (14 builtins)
+
+**Rationale:** Computer vision is a major ML workload. Color preprocessing (normalize, convert color spaces, extract luma) is done on every image batch. Python requires `scikit-image` or `colormath` for Lab conversions; neither ships with any other DS language stdlib. DSL-Lang is the first compiled language to ship RGB↔HSV↔CIE L*a*b* in the base install.
+
+**Key design:** `color_grayscale_tensor(img)` accepts any tensor with last dim = 3, applies ITU-R BT.601 luma, and removes the channel axis — so `reshape(pixels, [H,W,3]) |> color_grayscale_tensor()` is a one-liner. All tensor operations preserve shape and return `Value::Tensor` directly usable in `core.nn`.
+
+**Implementation:** sRGB linearization + gamma correction for accurate Lab. HSV uses `rem_euclid(360.0)` for correct hue wraparound. Zero new dependencies.
+
+---
+
 ## 2026-03-30: v1.6.0 — core.linalg extended, core.signal, core.graph
 
 **Decision:** Add three new stdlib packages that strengthen the UNIQUENESS.md claims and fill genuine gaps compared to Python/Julia/R.

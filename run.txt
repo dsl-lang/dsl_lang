@@ -23,6 +23,9 @@ dsl-lang demo/10_interp_sparse_color.dsl # core.interp + core.sparse + core.colo
 # If dsl-lang is on your PATH (installed via Homebrew / curl|sh installer):
 dsl-lang demo/07_ml_linear_regression.dsl
 
+# Install dsl-lang to PATH (if not already installed):
+cargo install --path .
+
 
 ── Windows (PowerShell) ──────────────────────────────────────────────────────
 
@@ -45,3 +48,6 @@ dsl-lang demo\10_interp_sparse_color.dsl # core.interp + core.sparse + core.colo
 
 # If dsl-lang is on your PATH (installed via Winget / Chocolatey installer):
 dsl-lang demo\07_ml_linear_regression.dsl
+
+# Install dsl-lang to PATH (if not already installed):
+cargo install --path .

@@ -1,6 +1,6 @@
 # DSL-Lang — What Makes It Unique
 
-**Last updated:** 2026-03-30 (v1.6.0)
+**Last updated:** 2026-03-31 (v1.7.0)
 
 This document tracks the features and design decisions that differentiate DSL-Lang from all other languages in the data science and machine learning space. It is updated every time a relevant feature is added, changed, or removed (see Uniqueness Rule in `CLAUDE.md`).
 
@@ -91,6 +91,42 @@ DSL-Lang ships NLP primitives in the standard library, compiled to native code.
 | R | `signal` package — separate install |
 
 `core.signal` ships a full short-time Fourier transform pipeline: `fft` → `window_hann/hamming/blackman` → `spectrogram`. FFT output integrates directly with `core.nn` (e.g., `linear(fft_magnitude(audio), W, b)` for audio classification). No dtype conversion, no package install.
+
+### 2.6 Interpolation in a Compiled Stdlib (v1.7.0)
+
+| Language | Interpolation |
+|---|---|
+| **DSL-Lang** | `core.interp` — linear, nearest, cubic spline, bilinear, resample, smoothstep — compiled |
+| Python | `scipy.interpolate` — separate package |
+| Julia | `Interpolations.jl` — separate package |
+| Rust | `interp` crate — separate dependency |
+| R | `approx()` built-in, but `splinefun()` is limited; `akima` separate |
+
+`core.interp` ships a natural cubic spline (Thomas algorithm, O(n)) that integrates directly with tensors: `interp_resample(fft_magnitude(signal), 4)` upsamples an FFT result in a single pipeline expression. No dtype conversion, no package install.
+
+### 2.7 Sparse Matrices in a Compiled Stdlib (v1.7.0)
+
+| Language | Sparse matrices |
+|---|---|
+| **DSL-Lang** | `core.sparse` — COO format, set/get/to_dense/from_dense/add/scale/transpose/matmul_dense — compiled |
+| Python | `scipy.sparse` — separate package (~15MB, C extension) |
+| Julia | `SparseArrays.jl` — separate package |
+| Rust | `sprs` crate — separate dependency |
+| R | `Matrix` package — separate install |
+
+Sparse matrices are essential for GNN adjacency, TF-IDF feature matrices, and large-scale recommendation systems. `sparse_matmul_dense(sp, vec)` operates directly on DSL-Lang tensors — the result feeds into `linear`, `softmax`, or any other `core.nn` function with no conversion.
+
+### 2.8 Color Science in a Compiled Stdlib (v1.7.0)
+
+| Language | Color science |
+|---|---|
+| **DSL-Lang** | `core.color` — RGB↔HSV↔L\*a\*b\*, hex, normalize, grayscale, blend — compiled |
+| Python | `colorsys` (partial, no Lab), `colormath` / `scikit-image` — separate packages |
+| Julia | `Colors.jl` — separate package |
+| Rust | `palette` crate — separate dependency |
+| R | `colorspace` package — separate install |
+
+`color_grayscale_tensor(img)` accepts shape `[H, W, 3]` and returns `[H, W]` — a full CV preprocessing step in one call. `color_normalize(img) |> color_brightness(factor=1.2)` works as a pipeline. No `pip install`, no dtype cast.
 
 ### 2.5 Graph Algorithms in a Compiled Stdlib (v1.6.0)
 
@@ -219,6 +255,9 @@ In Python's ecosystem, each of these is a separate project (`black`, `ruff`, `py
 | `@gpu` in grammar | **Yes** | Library decorator | Macro | Library | No |
 | Signal processing in compiled stdlib | **Yes** (no install) | `scipy.signal` | `DSP.jl` | `rustfft` | `signal` pkg |
 | Graph algorithms in compiled stdlib | **Yes** (no install) | `networkx` | `Graphs.jl` | `petgraph` | `igraph` |
+| Interpolation in compiled stdlib | **Yes** (no install) | `scipy.interpolate` | `Interpolations.jl` | `interp` crate | Partial (`approx`) |
+| Sparse matrices in compiled stdlib | **Yes** (no install) | `scipy.sparse` | `SparseArrays.jl` | `sprs` crate | `Matrix` pkg |
+| Color science in compiled stdlib | **Yes** (no install) | `colormath`/`scikit-image` | `Colors.jl` | `palette` crate | `colorspace` pkg |
 | TF-IDF → native Tensor | **Yes** | Conversion needed | N/A | N/A | N/A |
 | Linear-time regex guarantee | **Yes** | No | No | Yes (via crate) | No |
 | Single seed for all randomness | **Yes** | No (4 seeds) | Partial | N/A | Partial |
