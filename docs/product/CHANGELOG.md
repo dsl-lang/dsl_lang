@@ -7,7 +7,21 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
-## [Unreleased] — v1.7.0 Interpolation, Sparse Matrices, and Color Science
+## [Unreleased] — v1.8.0 Type System Completeness (Trait Bounds + Generics)
+
+### Added
+- Generic type parameters on functions: `fn identity<T>(x: T) -> T`
+- Trait bounds on generic parameters: `fn max_of<T: Ord>(a: T, b: T) -> T`
+- `where` clause syntax: `fn foo<T>(x: T) where T: Eq + Hash`
+- Trait conformance checking: `impl Trait for Type` validated against trait method signatures
+- Built-in derivable traits: `Display`, `Eq`, `Clone`, `Debug`, `Hash`, `Default`
+- `@derive(Display, Eq, Clone)` annotation on struct/enum declarations
+- Associated types in traits: `trait Iterator { type Item; fn next(self) -> Option<Self::Item> }`
+- Monomorphization of generic function calls in the interpreter
+
+---
+
+## [1.7.0] — 2026-03-31 — Interpolation, Sparse Matrices, and Color Science
 
 ### Added
 

@@ -4,6 +4,30 @@ This file records architectural and language design decisions with rationale. Ne
 
 ---
 
+## 2026-03-31: v1.8.0 — Type System Completeness (Trait Bounds + Generics)
+
+**Decision:** Implement proper generic type parameters, trait bounds, trait conformance checking, `derive` annotations, associated types, and `where` clauses. This is the remaining major gap in the type system that was deferred since v0.2.0 and marked "Planned" in the v1.3.0 roadmap entry.
+
+**Rationale:** DSL-Lang already parses trait declarations and impl blocks, but they are entirely unenforced. The trait system is the mechanism that enables writing generic DS/ML abstractions (e.g., `fn train<M: Model + Differentiable>(model: M, data: Dataset)`) — essential for a production-quality language. Without it, users cannot write reusable algorithms parameterized on behavior.
+
+**Key design decisions:**
+
+- **No `dyn Trait` / vtables in this phase** — dynamic dispatch adds significant complexity. v1.8.0 targets static (monomorphic) generics with trait bound validation. Trait objects are deferred to a later phase.
+- **`@derive` annotation** (not `#[derive]`) — DSL-Lang uses `@` for all annotations (`@gpu`, `@simd`). Keeping the convention is more important than Rust-style familiarity.
+- **Associated types via `type Item = T` in impl** — simpler than full HKT; covers the `Iterator` pattern needed for DS pipelines.
+- **`where` clause** uses the reserved `where` keyword (already in lexer) — matches the expectation of any developer familiar with Rust or Swift.
+- **Monomorphization in interpreter** — each generic call is specialized at the call site by substituting concrete type arguments. LLVM monomorphization is a follow-up.
+
+**Implementation plan:**
+1. AST: add `GenericParam`, `TraitBound`, `WhereClause` nodes; update `FnDecl` and `StructDecl`
+2. Lexer/Parser: parse `<T: Bound>` and `where T: Bound1 + Bound2` syntax
+3. Sema: enforce trait conformance in impl blocks; validate bounds at call sites
+4. Type inference: track bound constraints; unify with HM; propagate through generic calls
+5. Interpreter: monomorphize generic function calls
+6. Built-in derivable traits: `Display`, `Eq`, `Clone`, `Debug`, `Hash`, `Default`
+
+---
+
 ## 2026-03-31: v1.7.0 — core.interp, core.sparse, core.color
 
 **Decision:** Add three new stdlib packages targeting computer vision preprocessing, numerical methods, and ML data pipelines — all areas where Python requires separate installs.

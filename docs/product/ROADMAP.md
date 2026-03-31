@@ -294,6 +294,41 @@ DSL-Lang aims to be the **go-to language for data science and machine learning**
 
 ---
 
+### v1.7.0 — Interpolation, Sparse Matrices, and Color Science
+
+**Status:** Complete
+**Released:** 2026-03-31
+
+| Feature | Status |
+|---|---|
+| `core.interp` — linear, nearest, cubic spline, bilinear, resample, smoothstep, extrapolate, grid (12 builtins) | **Done** |
+| `core.sparse` — COO sparse matrix create/set/get/to_dense/from_dense/add/scale/transpose/matmul_dense (14 builtins) | **Done** |
+| `core.color` — RGB↔HSV, RGB↔Lab, hex, normalize/invert, brightness/contrast, grayscale tensor, blend (14 builtins) | **Done** |
+| All pure Rust, zero new Cargo dependencies | **Done** |
+| 411 total tests (+30 new) | **Done** |
+
+---
+
+### v1.8.0 — Type System Completeness (Trait Bounds + Generics)
+
+**Status:** In Progress
+**Branch:** `feature/v1.8.0-type-system`
+
+| Feature | Status |
+|---|---|
+| Generic type parameters on functions: `fn foo<T>(x: T) -> T` | Planned |
+| Trait bounds on generic parameters: `fn foo<T: Display + Eq>(x: T)` | Planned |
+| Trait conformance checking: validate that `impl Trait for Type` covers all required methods | Planned |
+| Enforce trait bounds at call sites (semantic analysis) | Planned |
+| Built-in derivable traits: `Display`, `Eq`, `Clone`, `Debug`, `Hash`, `Default` | Planned |
+| `derive` annotation: `@derive(Display, Eq, Clone)` on struct/enum | Planned |
+| Associated types in traits: `trait Iterator { type Item; }` | Planned |
+| `where` clause syntax: `fn foo<T>(x: T) where T: Eq + Hash` | Planned |
+| Type inference for generic calls (monomorphization in interpreter) | Planned |
+| 25+ new tests | Planned |
+
+---
+
 ## Competitive Positioning
 
 | | DSL-Lang | Python | Julia | Rust | R |
