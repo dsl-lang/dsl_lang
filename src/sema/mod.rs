@@ -10,7 +10,7 @@
 
 use crate::ast::*;
 use crate::lexer::Span;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 // ─── Errors ─────────────────────────────────────────────────────────────
 
@@ -77,7 +77,17 @@ pub struct Analyzer {
     errors: Vec<SemaError>,
     in_loop: usize,    // nesting depth of loops
     in_function: bool,
+    /// trait_name → required method names
+    pub trait_methods: HashMap<String, Vec<String>>,
+    /// struct_name → [trait names implemented]
+    pub impl_traits: HashMap<String, Vec<String>>,
 }
+
+/// Built-in traits that can be derived without a user declaration
+const BUILTIN_DERIVABLE: &[&str] = &[
+    "Display", "Eq", "Clone", "Debug", "Hash", "Default",
+    "PartialEq", "PartialOrd", "Ord", "Copy",
+];
 
 impl Analyzer {
     pub fn new() -> Self {
@@ -86,6 +96,8 @@ impl Analyzer {
             errors: Vec::new(),
             in_loop: 0,
             in_function: false,
+            trait_methods: HashMap::new(),
+            impl_traits: HashMap::new(),
         };
         analyzer.register_builtins();
         analyzer
@@ -461,6 +473,18 @@ impl Analyzer {
                     mutable: false,
                     kind: SymbolKind::Type,
                 });
+                // Validate @derive traits
+                for dt in &s.derive_traits {
+                    let is_builtin = BUILTIN_DERIVABLE.contains(&dt.as_str());
+                    let is_user_defined = self.trait_methods.contains_key(dt);
+                    if !is_builtin && !is_user_defined {
+                        self.errors.push(SemaError {
+                            message: format!("@derive: unknown trait '{}'; built-in derivable traits: Display, Eq, Clone, Debug, Hash, Default, PartialEq, PartialOrd, Ord, Copy", dt),
+                            span: s.span.clone(),
+                            kind: ErrorKind::InvalidAnnotation,
+                        });
+                    }
+                }
             }
             Item::Enum(e) => {
                 self.define(e.name.clone(), Symbol {
@@ -479,10 +503,39 @@ impl Analyzer {
                     mutable: false,
                     kind: SymbolKind::Type,
                 });
+                // Store required method names for conformance checking
+                let method_names: Vec<String> = t.methods.iter().map(|m| m.name.clone()).collect();
+                self.trait_methods.insert(t.name.clone(), method_names);
+                // Analyze method bodies
+                for method in &t.methods {
+                    self.analyze_fn_decl(method, false);
+                }
             }
             Item::Impl(imp) => {
                 for method in &imp.methods {
                     self.analyze_fn_decl(method, false);
+                }
+                // If this is a trait impl, check conformance
+                if let Some(ref trait_name) = imp.trait_name {
+                    if let Some(required) = self.trait_methods.get(trait_name).cloned() {
+                        let provided: HashSet<&str> = imp.methods.iter().map(|m| m.name.as_str()).collect();
+                        for req in &required {
+                            if !provided.contains(req.as_str()) {
+                                self.errors.push(SemaError {
+                                    message: format!(
+                                        "type '{}' implements trait '{}' but is missing method '{}'",
+                                        imp.target, trait_name, req
+                                    ),
+                                    span: imp.span.clone(),
+                                    kind: ErrorKind::InvalidAnnotation,
+                                });
+                            }
+                        }
+                    }
+                    // Track which traits are implemented by which struct
+                    self.impl_traits.entry(imp.target.clone())
+                        .or_insert_with(Vec::new)
+                        .push(trait_name.clone());
                 }
             }
             Item::Import { .. } => {
@@ -502,9 +555,14 @@ impl Analyzer {
                 crate::ast::Annotation::Simd | crate::ast::Annotation::SimdWidth(_) => {
                     // @simd: valid on any function — hint only
                 }
+                crate::ast::Annotation::Derive(_) => {
+                    // @derive is only valid on structs, not functions
+                    // We allow it silently here to avoid confusing errors when
+                    // the annotation is on a struct (parse_item passes to struct only).
+                }
                 crate::ast::Annotation::Unknown(name) => {
                     self.errors.push(crate::sema::SemaError {
-                        message: format!("unknown annotation '@{}'; known annotations: @gpu, @simd, @simd(width=N)", name),
+                        message: format!("unknown annotation '@{}'; known annotations: @gpu, @simd, @simd(width=N), @derive(...)", name),
                         span: f.span.clone(),
                         kind: ErrorKind::InvalidAnnotation,
                     });
@@ -622,6 +680,11 @@ impl Analyzer {
                     });
                 }
             }
+
+            Stmt::LetPattern { pattern, value, mutable, .. } => {
+                self.analyze_expr(value);
+                self.bind_pattern_names_mut(pattern, *mutable);
+            }
         }
     }
 
@@ -671,11 +734,25 @@ impl Analyzer {
                 }
             }
 
-            Expr::Match { expr, arms, .. } => {
+            Expr::Match { expr, arms, span } => {
                 self.analyze_expr(expr);
+                let has_catch_all = arms.iter().any(|arm| {
+                    matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Ident(_, _))
+                        && arm.guard.is_none()
+                });
+                if !has_catch_all {
+                    // Emit warning as a non-fatal note (printed to stderr)
+                    eprintln!(
+                        "warning at {}:{}: match may not be exhaustive — add a wildcard `_` arm",
+                        span.line, span.col
+                    );
+                }
                 for arm in arms {
                     self.push_scope();
                     self.bind_pattern_names(&arm.pattern);
+                    if let Some(guard) = &arm.guard {
+                        self.analyze_expr(guard);
+                    }
                     self.analyze_expr(&arm.body);
                     self.pop_scope();
                 }
@@ -863,17 +940,31 @@ impl Analyzer {
     }
 
     fn bind_pattern_names(&mut self, pattern: &Pattern) {
+        self.bind_pattern_names_mut(pattern, false);
+    }
+
+    fn bind_pattern_names_mut(&mut self, pattern: &Pattern, mutable: bool) {
         match pattern {
             Pattern::Ident(name, _) => {
                 self.define(name.clone(), Symbol {
-                    mutable: false,
+                    mutable,
                     kind: SymbolKind::Variable,
                 });
             }
             Pattern::Constructor { fields, .. } => {
                 for p in fields {
-                    self.bind_pattern_names(p);
+                    self.bind_pattern_names_mut(p, mutable);
                 }
+            }
+            Pattern::Struct { fields, .. } => {
+                for (_, sub_pat) in fields {
+                    self.bind_pattern_names_mut(sub_pat, mutable);
+                }
+            }
+            Pattern::Or(left, right, _) => {
+                // For or-patterns, bind from both sides (they should bind the same names)
+                self.bind_pattern_names_mut(left, mutable);
+                self.bind_pattern_names_mut(right, mutable);
             }
             Pattern::Wildcard(_) | Pattern::Literal(_) => {}
         }
@@ -1144,5 +1235,159 @@ mod tests {
         let errors = analyze_errors("zzzzzzz");
         assert_eq!(errors.len(), 1);
         assert!(!errors[0].message.contains("Did you mean"));
+    }
+}
+
+// ─── v1.8.0 Sema Tests ───────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests_v1_8_0 {
+    use super::*;
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
+
+    fn analyze(input: &str) -> Result<(), Vec<SemaError>> {
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse_program().unwrap();
+        let mut analyzer = Analyzer::new();
+        analyzer.analyze(&program)
+    }
+
+    fn analyze_errors(input: &str) -> Vec<SemaError> {
+        analyze(input).unwrap_err()
+    }
+
+    // Test: trait declaration registers required methods
+    #[test]
+    fn test_trait_registers_methods() {
+        assert!(analyze(r#"
+            trait Printable {
+                fn print(self) -> string { return "x" }
+            }
+        "#).is_ok());
+    }
+
+    // Test: impl with all required methods — no error
+    #[test]
+    fn test_impl_trait_conformance_ok() {
+        assert!(analyze(r#"
+            trait Runnable {
+                fn run(self) -> int { return 0 }
+            }
+            struct Task { id: int }
+            impl Runnable for Task {
+                fn run(self) -> int { return self.id }
+            }
+        "#).is_ok());
+    }
+
+    // Test: impl missing method → error with method name
+    #[test]
+    fn test_impl_trait_missing_method() {
+        let errors = analyze_errors(r#"
+            trait Runnable {
+                fn run(self) -> int { return 0 }
+                fn stop(self) -> int { return 0 }
+            }
+            struct Task { id: int }
+            impl Runnable for Task {
+                fn run(self) -> int { return 1 }
+            }
+        "#);
+        assert!(!errors.is_empty());
+        assert!(errors.iter().any(|e| e.message.contains("stop") && e.message.contains("missing method")));
+    }
+
+    // Test: @derive(Display) on struct → no error
+    #[test]
+    fn test_derive_display_valid() {
+        assert!(analyze(r#"
+            @derive(Display)
+            struct Foo { x: int }
+        "#).is_ok());
+    }
+
+    // Test: @derive(Clone, Eq) on struct → no error
+    #[test]
+    fn test_derive_multiple_valid() {
+        assert!(analyze(r#"
+            @derive(Clone, Eq, Debug, Hash)
+            struct Bar { name: string }
+        "#).is_ok());
+    }
+
+    // Test: @derive(Unknown) → error
+    #[test]
+    fn test_derive_unknown_error() {
+        let errors = analyze_errors(r#"
+            @derive(MyBadTrait)
+            struct Baz { x: int }
+        "#);
+        assert!(!errors.is_empty());
+        assert!(errors.iter().any(|e| e.message.contains("MyBadTrait")));
+    }
+
+    // Test: impl for non-existent trait — no error at sema level
+    // (trait unknown → just doesn't find required methods → no conformance error)
+    #[test]
+    fn test_impl_unknown_trait_no_crash() {
+        // Unknown trait should not crash sema (no required methods → conformance trivially satisfied)
+        assert!(analyze(r#"
+            struct Dog { name: string }
+            impl UnknownTrait for Dog {
+                fn bark(self) -> string { return "woof" }
+            }
+        "#).is_ok());
+    }
+
+    // Test: generic fn parses without sema error
+    #[test]
+    fn test_generic_fn_sema_ok() {
+        assert!(analyze(r#"
+            fn identity<T>(x: T) -> T { x }
+            identity(1)
+        "#).is_ok());
+    }
+
+    // Test: generic fn with where clause parses without sema error
+    #[test]
+    fn test_generic_fn_where_sema_ok() {
+        assert!(analyze(r#"
+            fn wrap<T>(x: T) where T: Display { show(x) }
+            wrap(42)
+        "#).is_ok());
+    }
+
+    // Test: @derive on user-defined known trait → no error
+    #[test]
+    fn test_derive_user_trait_ok() {
+        assert!(analyze(r#"
+            trait Stringify {
+                fn to_str(self) -> string { return "" }
+            }
+            @derive(Stringify)
+            struct Item { value: int }
+        "#).is_ok());
+    }
+
+    // Test: impl_traits tracking — struct implements multiple traits
+    #[test]
+    fn test_impl_traits_tracking() {
+        let mut lexer = Lexer::new(r#"
+            trait Drawable { fn draw(self) -> string { return "" } }
+            trait Clickable { fn click(self) -> int { return 0 } }
+            struct Button { x: int }
+            impl Drawable for Button { fn draw(self) -> string { return "btn" } }
+            impl Clickable for Button { fn click(self) -> int { return self.x } }
+        "#);
+        let tokens = lexer.tokenize().unwrap();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let mut analyzer = Analyzer::new();
+        analyzer.analyze(&program).unwrap();
+        let traits = analyzer.impl_traits.get("Button").cloned().unwrap_or_default();
+        assert!(traits.contains(&"Drawable".to_string()));
+        assert!(traits.contains(&"Clickable".to_string()));
     }
 }

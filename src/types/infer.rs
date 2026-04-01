@@ -1780,6 +1780,12 @@ impl InferCtx {
             }
 
             Stmt::Break(_) | Stmt::Continue(_) => Ty::Unit,
+
+            Stmt::LetPattern { pattern, value, .. } => {
+                let val_ty = self.infer_expr(value);
+                self.infer_pattern(pattern, &val_ty);
+                val_ty
+            }
         }
     }
 
@@ -1903,6 +1909,9 @@ impl InferCtx {
                 for arm in arms {
                     self.env.push_scope();
                     self.infer_pattern(&arm.pattern, &scrutinee_ty);
+                    if let Some(guard) = &arm.guard {
+                        self.infer_expr(guard);
+                    }
                     let arm_ty = self.infer_expr(&arm.body);
                     if let Err(e) = unify(&result_ty, &arm_ty, &mut self.subst) {
                         self.error(
@@ -2365,6 +2374,16 @@ impl InferCtx {
                     let field_ty = self.gen.fresh();
                     self.infer_pattern(field, &field_ty);
                 }
+            }
+            Pattern::Struct { fields, .. } => {
+                for (_, sub_pat) in fields {
+                    let field_ty = self.gen.fresh();
+                    self.infer_pattern(sub_pat, &field_ty);
+                }
+            }
+            Pattern::Or(left, right, _) => {
+                self.infer_pattern(left, expected_ty);
+                self.infer_pattern(right, expected_ty);
             }
         }
     }

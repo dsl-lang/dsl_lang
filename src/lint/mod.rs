@@ -103,6 +103,7 @@ fn collect_refs_in_stmt(stmt: &Stmt, refs: &mut HashSet<String>) {
             collect_refs_in_block(body, refs);
         }
         Stmt::Break(_) | Stmt::Continue(_) => {}
+        Stmt::LetPattern { value, .. } => collect_refs_in_expr(value, refs),
     }
 }
 
@@ -194,6 +195,13 @@ fn collect_refs_in_pattern(pat: &Pattern, refs: &mut HashSet<String>) {
     match pat {
         Pattern::Constructor { fields, .. } => {
             for f in fields { collect_refs_in_pattern(f, refs); }
+        }
+        Pattern::Struct { fields, .. } => {
+            for (_, sub) in fields { collect_refs_in_pattern(sub, refs); }
+        }
+        Pattern::Or(left, right, _) => {
+            collect_refs_in_pattern(left, refs);
+            collect_refs_in_pattern(right, refs);
         }
         _ => {}
     }
@@ -402,6 +410,7 @@ fn stmt_span(stmt: &Stmt) -> Span {
         Stmt::For { span, .. } => span.clone(),
         Stmt::Break(s) => s.clone(),
         Stmt::Continue(s) => s.clone(),
+        Stmt::LetPattern { span, .. } => span.clone(),
     }
 }
 

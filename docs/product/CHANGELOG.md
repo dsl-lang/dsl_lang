@@ -7,7 +7,61 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
-## [Unreleased] — v1.7.0 Interpolation, Sparse Matrices, and Color Science
+## [1.9.0] — 2026-04-01 — Pattern Matching Polish
+
+### Added
+- **Struct patterns in `match`:** `match p { Point { x, y } -> x + y }` — destructure struct fields directly in a match arm. Field shorthand (`{ x }`) binds `x` to the field value; explicit rename (`{ x: px }`) binds to a new name.
+- **Guard clauses:** `match n { x if x > 0 -> "pos", _ -> "other" }` — an optional `if <expr>` between pattern and `->`. Guards are evaluated after the pattern matches; if the guard is false the arm is skipped and matching continues.
+- **Or-patterns:** `match x { 1 | 2 | 3 -> "small", _ -> "big" }` — multiple patterns separated by `|` in a single arm. Right-associative; can be nested (`1 | 3 | 5 | 7`).
+- **Struct destructuring `let`:** `let Point { x, y } = p` — bind struct fields to local variables without a full `match`. Detected by the parser via `Identifier {` lookahead.
+- **Exhaustiveness heuristic:** the semantic analysis pass emits a compile-time warning (to stderr) when a `match` has no unconditional catch-all arm (`_` or bare identifier without a guard).
+
+### Changed
+- `MatchArm` now has an optional `guard: Option<Expr>` field (breaking change to AST consumers).
+- `Pattern` enum has two new variants: `Struct` and `Or` (all match arms in sema/codegen/fmt/lint updated).
+- `Stmt` enum has a new `LetPattern` variant.
+- Formatter renders guard clauses (`if <expr>`) and struct/or patterns correctly.
+- Linter and type inferencer handle all new pattern and statement variants without panicking.
+
+### Test count
+- Interpreter suite: 464 → 484 (+20)
+- Total: 471 → 491 (+20)
+- New v1.9.0 tests: 20 in `tests_v1_9_0`
+
+---
+
+## [1.8.0] — 2026-04-01 — Generic Type Parameters, Trait Bounds, @derive, Associated Types
+
+### Added
+- **Generic type parameters on functions:** `fn identity<T>(x: T) -> T` — single and multiple type params
+- **Trait bounds on generic parameters:** `fn max_of<T: Ord>(a: T, b: T) -> T` — inline bounds with `+` for multiple
+- **`where` clause syntax:** `fn foo<T>(x: T) where T: Eq + Hash` — equivalent to inline bounds, used for readability
+- **Generic structs:** `struct Pair<T, U> { first: int, second: int }` — type params on struct declarations
+- **Trait conformance checking:** `impl Trait for Type` is now validated against the trait's declared method signatures — missing methods produce a `SemaError` with the method name
+- **`@derive` annotation on structs:** `@derive(Display, Eq, Clone)` — auto-generates methods at runtime
+  - `Display`/`Debug` → `to_string()`, `display()`, `debug()` methods returning `"StructName { field: val, ... }"`
+  - `Clone` → `clone()` method returning a deep copy of the struct
+  - `Eq`/`PartialEq` → `eq(other)` method returning bool (field-by-field comparison)
+  - `Default` → `default()` method returning zero-initialized struct
+  - Unknown derive traits produce a `SemaError` during semantic analysis
+- **Associated types in traits:** `trait Container { type Item; fn get(self) -> int }` — `type Name;` declarations parsed and stored
+- **Associated type definitions in impl:** `impl Trait for Type { type Item = int; ... }` — `type Name = Type` parsed
+- **`impl_traits` tracking in sema analyzer:** `Analyzer::impl_traits` maps struct names to implemented trait names
+- **Built-in derivable traits (no declaration required):** `Display`, `Eq`, `Clone`, `Debug`, `Hash`, `Default`, `PartialEq`, `PartialOrd`, `Ord`, `Copy`
+
+### Changed
+- `sema::Analyzer` struct now has public fields `trait_methods` and `impl_traits` for introspection
+- `@derive` on a function annotation is silently accepted (struct-only intent, no sema error)
+- Formatter now renders `@derive(...)` annotations correctly in pretty-printed output
+
+### Test count
+- Interpreter suite: 411 → 464 (+53)
+- Types suite: 418 → 471 (+53 including parallel additions)
+- New v1.8.0 tests: 27 interpreter + 11 sema + 10 parser = 48 new tests total
+
+---
+
+## [1.7.0] — 2026-03-31 — Interpolation, Sparse Matrices, and Color Science
 
 ### Added
 

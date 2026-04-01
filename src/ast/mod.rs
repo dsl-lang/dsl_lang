@@ -3,13 +3,30 @@ use crate::lexer::Span;
 #[allow(dead_code)]
 pub type NodeId = usize;
 
-/// Annotations placed before declarations: `@gpu`, `@simd`, `@simd(width=8)`
+/// Annotations placed before declarations: `@gpu`, `@simd`, `@simd(width=8)`, `@derive(...)`
 #[derive(Debug, Clone, PartialEq)]
 pub enum Annotation {
     Gpu,                              // @gpu  — mark function as GPU kernel
     Simd,                             // @simd — hint: vectorize this function's loops
     SimdWidth(u64),                   // @simd(width=N) — explicit SIMD width hint
+    Derive(Vec<String>),              // @derive(Display, Eq, Clone) — auto-derive trait impls
     Unknown(String),                  // @anything_else — preserved, ignored
+}
+
+// ─── Generic type parameters and trait bounds ────────────────────────────
+
+/// A single trait bound: `T: Display + Eq`
+#[derive(Debug, Clone)]
+pub struct TraitBound {
+    pub type_param: String,      // the type variable name, e.g. "T"
+    pub traits: Vec<String>,     // trait names it must implement, e.g. ["Display", "Eq"]
+}
+
+/// Generic type parameter list: `<T>` or `<T: Display, U: Eq>`
+#[derive(Debug, Clone)]
+pub struct GenericParams {
+    pub params: Vec<String>,           // param names ["T", "U"]
+    pub bounds: Vec<TraitBound>,       // inline bounds from `<T: Bound>`
 }
 
 /// Top-level program: a list of items (functions, structs, etc.) and statements
@@ -42,6 +59,10 @@ pub struct FnDecl {
     /// Doc comment lines from `## ...` immediately before this declaration
     pub doc_comment: Vec<String>,
     pub span: Span,
+    /// Optional generic type parameters: `fn foo<T, U>(...)` or `fn foo<T: Bound>(...)`
+    pub generic_params: Option<GenericParams>,
+    /// Optional `where` clause: `fn foo<T>(...) where T: Display + Eq { ... }`
+    pub where_clause: Vec<TraitBound>,
 }
 
 #[derive(Debug, Clone)]
@@ -59,6 +80,10 @@ pub struct StructDecl {
     pub doc_comment: Vec<String>,
     #[allow(dead_code)]
     pub span: Span,
+    /// Optional generic type parameters: `struct Pair<T> { ... }`
+    pub generic_params: Option<GenericParams>,
+    /// Traits derived via `@derive(Display, Eq, Clone)` annotation
+    pub derive_traits: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -89,20 +114,20 @@ pub struct EnumVariant {
 #[derive(Debug, Clone)]
 pub struct TraitDecl {
     pub name: String,
-    #[allow(dead_code)]
     pub methods: Vec<FnDecl>,
-    #[allow(dead_code)]
     pub span: Span,
+    /// Associated type declarations: `type Item;` → ["Item"]
+    pub associated_types: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct ImplBlock {
     pub target: String,
-    #[allow(dead_code)]
     pub trait_name: Option<String>,
     pub methods: Vec<FnDecl>,
-    #[allow(dead_code)]
     pub span: Span,
+    /// Associated type definitions: `type Item = int`
+    pub associated_type_defs: Vec<(String, TypeAnnotation)>,
 }
 
 // ─── Types ──────────────────────────────────────────────────────────────
@@ -153,6 +178,13 @@ pub enum Stmt {
     },
     Break(Span),
     Continue(Span),
+    /// Destructuring let: `let Point { x, y } = p`
+    LetPattern {
+        pattern: Pattern,
+        value: Box<Expr>,
+        mutable: bool,
+        span: Span,
+    },
 }
 
 // ─── Expressions ────────────────────────────────────────────────────────
@@ -348,6 +380,7 @@ pub enum UnaryOp {
 #[derive(Debug, Clone)]
 pub struct MatchArm {
     pub pattern: Pattern,
+    pub guard: Option<Expr>,   // optional `if <expr>` guard clause
     pub body: Expr,
     #[allow(dead_code)]
     pub span: Span,
@@ -364,4 +397,54 @@ pub enum Pattern {
         fields: Vec<Pattern>,
         span: Span,
     },
+    /// Struct pattern: `Point { x, y }` or `Point { x: px, y: py }`
+    /// Each field is (field_name, sub_pattern)
+    Struct {
+        name: String,
+        fields: Vec<(String, Pattern)>,
+        span: Span,
+    },
+    /// Or pattern: `1 | 2 | 3`
+    Or(Box<Pattern>, Box<Pattern>, Span),
+}
+
+impl Pattern {
+    /// Return a representative span for this pattern (used for or-pattern wrapping).
+    pub fn span_of(&self) -> Span {
+        match self {
+            Pattern::Wildcard(s) => s.clone(),
+            Pattern::Ident(_, s) => s.clone(),
+            Pattern::Literal(expr) => expr_span(expr),
+            Pattern::Constructor { span, .. } => span.clone(),
+            Pattern::Struct { span, .. } => span.clone(),
+            Pattern::Or(_, _, s) => s.clone(),
+        }
+    }
+}
+
+/// Extract a span from an expression (best-effort).
+pub fn expr_span(expr: &Expr) -> Span {
+    match expr {
+        Expr::IntLiteral(_, s) | Expr::FloatLiteral(_, s) | Expr::BoolLiteral(_, s) => s.clone(),
+        Expr::StringLiteral(_, s) => s.clone(),
+        Expr::Ident(_, s) => s.clone(),
+        Expr::Binary { span, .. } | Expr::Unary { span, .. } => span.clone(),
+        Expr::Call { span, .. } => span.clone(),
+        Expr::If { span, .. } => span.clone(),
+        Expr::Match { span, .. } => span.clone(),
+        Expr::Lambda { span, .. } => span.clone(),
+        Expr::Index { span, .. } => span.clone(),
+        Expr::FieldAccess { span, .. } => span.clone(),
+        Expr::MethodCall { span, .. } => span.clone(),
+        Expr::StructLiteral { span, .. } => span.clone(),
+        Expr::EnumVariant { span, .. } => span.clone(),
+        Expr::Array(_, s) => s.clone(),
+        Expr::Assign { span, .. } => span.clone(),
+        Expr::Pipeline { span, .. } => span.clone(),
+        Expr::StringInterpolation { span, .. } => span.clone(),
+        Expr::Try { span, .. } => span.clone(),
+        Expr::Grad { span, .. } => span.clone(),
+        Expr::TensorIndex { span, .. } => span.clone(),
+        Expr::Block(b) => b.span.clone(),
+    }
 }

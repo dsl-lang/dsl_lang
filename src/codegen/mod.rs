@@ -406,6 +406,10 @@ pub struct Interpreter {
     gpu_fns: std::collections::HashSet<String>,
     /// Functions annotated with @simd — hint stored for LLVM codegen; no-op in interpreter
     simd_fns: std::collections::HashSet<String>,
+    /// struct_name -> [derived trait names] — populated by @derive annotation processing
+    struct_traits: HashMap<String, Vec<String>>,
+    /// struct_name -> [field names in order] — for @derive(Display) auto-formatting
+    derived_display: HashMap<String, Vec<String>>,
 }
 
 // ─── Standard Library Module Registry ───────────────────────────────────────
@@ -921,6 +925,8 @@ impl Interpreter {
             plot_html: None,
             gpu_fns: std::collections::HashSet::new(),
             simd_fns: std::collections::HashSet::new(),
+            struct_traits: HashMap::new(),
+            derived_display: HashMap::new(),
         };
         interp.register_builtins();
         interp
@@ -1088,6 +1094,7 @@ impl Interpreter {
                         crate::ast::Annotation::Simd | crate::ast::Annotation::SimdWidth(_) => {
                             self.simd_fns.insert(f.name.clone());
                         }
+                        crate::ast::Annotation::Derive(_) => {}
                         crate::ast::Annotation::Unknown(_) => {}
                     }
                 }
@@ -1105,8 +1112,28 @@ impl Interpreter {
                 let field_names: Vec<String> = s.fields.iter().map(|f| f.name.clone()).collect();
                 self.struct_defs.insert(s.name.clone(), StructDef {
                     name: s.name.clone(),
-                    fields: field_names,
+                    fields: field_names.clone(),
                 });
+                // Process @derive annotations
+                if !s.derive_traits.is_empty() {
+                    self.struct_traits.insert(s.name.clone(), s.derive_traits.clone());
+                    for trait_name in &s.derive_traits {
+                        match trait_name.as_str() {
+                            "Display" | "Debug" => {
+                                // Store field names for auto-formatting
+                                self.derived_display.insert(s.name.clone(), field_names.clone());
+                            }
+                            "Clone" => {
+                                // Clone is handled natively since Value::Struct clones fine
+                                // Just track it in struct_traits (already done above)
+                            }
+                            _ => {
+                                // Other traits (Eq, PartialEq, Hash, Default, etc.) registered but
+                                // not yet auto-implementing runtime methods
+                            }
+                        }
+                    }
+                }
                 Ok(Value::Unit)
             }
             Item::Impl(imp) => {
@@ -1193,6 +1220,27 @@ impl Interpreter {
         }
     }
 
+    /// Format a struct value using @derive(Display) auto-generation:
+    /// `StructName { field1: val1, field2: val2 }`
+    fn derive_display_format(&self, obj: &Value, struct_name: &str) -> String {
+        if let Value::Struct { fields, .. } = obj {
+            let field_names = self.derived_display.get(struct_name).cloned().unwrap_or_default();
+            if field_names.is_empty() {
+                // Fallback: use HashMap/BTreeMap order
+                let pairs: Vec<String> = fields.iter()
+                    .map(|(k, v)| format!("{}: {}", k, v))
+                    .collect();
+                return format!("{} {{ {} }}", struct_name, pairs.join(", "));
+            }
+            let pairs: Vec<String> = field_names.iter()
+                .filter_map(|fname| fields.get(fname).map(|v| format!("{}: {}", fname, v)))
+                .collect();
+            format!("{} {{ {} }}", struct_name, pairs.join(", "))
+        } else {
+            format!("{}", obj)
+        }
+    }
+
     fn eval_stmt(&mut self, stmt: &Stmt) -> Result<Value, EvalError> {
         match stmt {
             Stmt::Let { name, value, .. } => {
@@ -1243,6 +1291,12 @@ impl Interpreter {
             }
             Stmt::Break(_) => Err(EvalError { message: String::new(), signal: Some(Signal::Break) }),
             Stmt::Continue(_) => Err(EvalError { message: String::new(), signal: Some(Signal::Continue) }),
+
+            Stmt::LetPattern { pattern, value, .. } => {
+                let val = self.eval_expr(value)?;
+                self.bind_pattern(pattern, &val);
+                Ok(val)
+            }
         }
     }
 
@@ -1482,6 +1536,14 @@ impl Interpreter {
                     if self.pattern_matches(&arm.pattern, &val) {
                         env_push(&mut self.env);
                         self.bind_pattern(&arm.pattern, &val);
+                        // Evaluate guard if present
+                        if let Some(guard) = &arm.guard {
+                            let guard_val = self.eval_expr(guard)?;
+                            if guard_val != Value::Bool(true) {
+                                env_pop(&mut self.env);
+                                continue;
+                            }
+                        }
                         let result = self.eval_expr(&arm.body);
                         env_pop(&mut self.env);
                         return result;
@@ -1615,9 +1677,51 @@ impl Interpreter {
                             self.env = saved_env;
                             result
                         } else {
-                            Err(self.err(format!(
-                                "no method '{}' on struct '{}'", method, struct_name
-                            )))
+                            // Check for auto-derived methods from @derive
+                            let struct_traits = self.struct_traits.get(struct_name).cloned().unwrap_or_default();
+                            match method.as_str() {
+                                "to_string" | "display" | "debug"
+                                    if struct_traits.iter().any(|t| t == "Display" || t == "Debug") =>
+                                {
+                                    // @derive(Display): format as "StructName { field1: val1, ... }"
+                                    let formatted = self.derive_display_format(&obj, struct_name);
+                                    Ok(Value::String(formatted))
+                                }
+                                "clone"
+                                    if struct_traits.iter().any(|t| t == "Clone") =>
+                                {
+                                    // @derive(Clone): deep-copy (Value::Struct is already Clone)
+                                    Ok(obj.clone())
+                                }
+                                "eq"
+                                    if struct_traits.iter().any(|t| t == "Eq" || t == "PartialEq") =>
+                                {
+                                    // @derive(Eq): compare field-by-field
+                                    if arg_vals.len() != 1 {
+                                        return Err(self.err(format!(
+                                            "method 'eq' expects 1 argument, got {}", arg_vals.len()
+                                        )));
+                                    }
+                                    let result = obj == arg_vals[0];
+                                    Ok(Value::Bool(result))
+                                }
+                                "default"
+                                    if struct_traits.iter().any(|t| t == "Default") =>
+                                {
+                                    // @derive(Default): return zero-value struct
+                                    let fields = self.struct_defs.get(struct_name).map(|d| d.fields.clone()).unwrap_or_default();
+                                    let mut field_map = BTreeMap::new();
+                                    for fname in &fields {
+                                        field_map.insert(fname.clone(), Value::Int(0));
+                                    }
+                                    Ok(Value::Struct { name: struct_name.clone(), fields: field_map })
+                                }
+                                _ => {
+                                    Err(self.err(format!(
+                                        "no method '{}' on struct '{}'", method, struct_name
+                                    )))
+                                }
+                            }
                         }
                     }
                     _ => Err(self.err(format!(
@@ -2981,6 +3085,8 @@ impl Interpreter {
                                 plot_html: None,
                                 gpu_fns: std::collections::HashSet::new(),
                                 simd_fns: std::collections::HashSet::new(),
+                                struct_traits: HashMap::new(),
+                                derived_display: HashMap::new(),
                             };
                             let mut out = Vec::with_capacity(chunk.len());
                             for val in chunk {
@@ -3057,6 +3163,8 @@ impl Interpreter {
                                 plot_html: None,
                                 gpu_fns: std::collections::HashSet::new(),
                                 simd_fns: std::collections::HashSet::new(),
+                                struct_traits: HashMap::new(),
+                                derived_display: HashMap::new(),
                             };
                             let mut acc = init;
                             for val in chunk {
@@ -3121,6 +3229,8 @@ impl Interpreter {
                                 plot_html: None,
                                 gpu_fns: std::collections::HashSet::new(),
                                 simd_fns: std::collections::HashSet::new(),
+                                struct_traits: HashMap::new(),
+                                derived_display: HashMap::new(),
                             };
                             interp.call_value(func, vec![val])?;
                             Ok(())
@@ -6618,6 +6728,31 @@ impl Interpreter {
                     false
                 }
             }
+            Pattern::Struct { name, fields, .. } => {
+                if let Value::Struct { name: struct_name, fields: struct_fields } = val {
+                    // Allow matching if struct name matches (or skip name check as a fallback)
+                    if struct_name != name {
+                        return false;
+                    }
+                    // Recursively match each field pattern
+                    for (field_name, sub_pat) in fields {
+                        match struct_fields.get(field_name) {
+                            Some(field_val) => {
+                                if !self.pattern_matches(sub_pat, field_val) {
+                                    return false;
+                                }
+                            }
+                            None => return false,
+                        }
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+            Pattern::Or(left, right, _) => {
+                self.pattern_matches(left, val) || self.pattern_matches(right, val)
+            }
         }
     }
 
@@ -6632,6 +6767,24 @@ impl Interpreter {
                         self.bind_pattern(pat, v);
                     }
                 }
+            }
+            Pattern::Struct { fields, .. } => {
+                if let Value::Struct { fields: struct_fields, .. } = val {
+                    for (field_name, sub_pat) in fields {
+                        if let Some(field_val) = struct_fields.get(field_name) {
+                            self.bind_pattern(sub_pat, field_val);
+                        }
+                    }
+                }
+            }
+            Pattern::Or(left, right, _) => {
+                // Bind whichever branch matched first
+                if self.pattern_matches(left, val) {
+                    self.bind_pattern(left, val);
+                } else if self.pattern_matches(right, val) {
+                    self.bind_pattern(right, val);
+                }
+                // If neither matched (shouldn't happen since we only bind after match), do nothing
             }
             _ => {}
         }
@@ -10311,5 +10464,812 @@ mod tests {
             },
             _ => panic!("expected array"),
         }
+    }
+}
+
+// ─── v1.8.0 Tests: Generics, Traits, @derive ────────────────────────────────
+
+#[cfg(test)]
+mod tests_v1_8_0 {
+    use super::*;
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
+
+    fn eval(input: &str) -> Value {
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse_program().unwrap();
+        let mut interp = Interpreter::new();
+        interp.eval_program(&program).unwrap()
+    }
+
+    fn eval_err(input: &str) -> String {
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        // allow parse or eval errors
+        let program = match parser.parse_program() {
+            Ok(p) => p,
+            Err(e) => return e.message,
+        };
+        let mut interp = Interpreter::new();
+        match interp.eval_program(&program) {
+            Ok(_) => String::new(),
+            Err(e) => e.message,
+        }
+    }
+
+    fn sema_errors(input: &str) -> Vec<String> {
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse_program().unwrap();
+        let mut analyzer = crate::sema::Analyzer::new();
+        match analyzer.analyze(&program) {
+            Ok(_) => vec![],
+            Err(errs) => errs.into_iter().map(|e| e.message).collect(),
+        }
+    }
+
+    // ── Test 1: Generic function with single type param parses and runs ──
+
+    #[test]
+    fn test_generic_fn_identity() {
+        // Generic functions run via duck typing in interpreter
+        let v = eval("fn identity<T>(x: T) -> T { x } identity(42)");
+        assert_eq!(v, Value::Int(42));
+    }
+
+    #[test]
+    fn test_generic_fn_identity_float() {
+        let v = eval("fn identity<T>(x: T) -> T { x } identity(3.14)");
+        assert_eq!(v, Value::Float(3.14));
+    }
+
+    #[test]
+    fn test_generic_fn_identity_string() {
+        let v = eval(r#"fn identity<T>(x: T) -> T { x } identity("hello")"#);
+        assert_eq!(v, Value::String("hello".to_string()));
+    }
+
+    // ── Test 2: Generic function with two type params ──
+
+    #[test]
+    fn test_generic_fn_two_params() {
+        let v = eval("fn first<T, U>(a: T, b: U) -> T { a } first(10, \"x\")");
+        assert_eq!(v, Value::Int(10));
+    }
+
+    // ── Test 3: Generic function with where clause ──
+
+    #[test]
+    fn test_generic_fn_where_clause() {
+        let v = eval("fn wrap<T>(x: T) -> T where T: Display { x } wrap(99)");
+        assert_eq!(v, Value::Int(99));
+    }
+
+    // ── Test 4: Generic function with inline trait bound ──
+
+    #[test]
+    fn test_generic_fn_inline_bound() {
+        let v = eval("fn show_it<T: Display>(x: T) { show(x) } show_it(42)");
+        assert_eq!(v, Value::Unit);
+    }
+
+    // ── Test 5: Generic function with multiple trait bounds ──
+
+    #[test]
+    fn test_generic_fn_multiple_bounds() {
+        let v = eval("fn check<T: Display + Eq>(x: T, y: T) -> bool { x == y } check(1, 1)");
+        assert_eq!(v, Value::Bool(true));
+    }
+
+    #[test]
+    fn test_generic_fn_multiple_bounds_false() {
+        let v = eval("fn check<T: Display + Eq>(x: T, y: T) -> bool { x == y } check(1, 2)");
+        assert_eq!(v, Value::Bool(false));
+    }
+
+    // ── Test 6: Trait definition and basic impl ──
+
+    #[test]
+    fn test_trait_impl_method() {
+        let v = eval(r#"
+            trait Greet {
+                fn greet(self) -> string {
+                    return "hello"
+                }
+            }
+            struct Person {
+                name: string
+            }
+            impl Greet for Person {
+                fn greet(self) -> string {
+                    return "Hi, I am " + self.name
+                }
+            }
+            let p = Person { name: "Alice" }
+            p.greet()
+        "#);
+        assert_eq!(v, Value::String("Hi, I am Alice".to_string()));
+    }
+
+    // ── Test 7: Trait conformance error — missing method ──
+
+    #[test]
+    fn test_trait_conformance_missing_method() {
+        let errors = sema_errors(r#"
+            trait Describable {
+                fn describe(self) -> string {
+                    return "thing"
+                }
+                fn summary(self) -> string {
+                    return "summary"
+                }
+            }
+            struct Item { value: int }
+            impl Describable for Item {
+                fn describe(self) -> string {
+                    return "item"
+                }
+            }
+        "#);
+        assert!(!errors.is_empty(), "expected conformance error");
+        assert!(errors.iter().any(|e| e.contains("missing method") && e.contains("summary")),
+            "errors: {:?}", errors);
+    }
+
+    // ── Test 8: Trait conformance OK — all methods provided ──
+
+    #[test]
+    fn test_trait_conformance_ok() {
+        let errors = sema_errors(r#"
+            trait Drawable {
+                fn draw(self) -> string {
+                    return "draw"
+                }
+            }
+            struct Circle { radius: float }
+            impl Drawable for Circle {
+                fn draw(self) -> string {
+                    return "circle"
+                }
+            }
+        "#);
+        assert!(errors.is_empty(), "unexpected errors: {:?}", errors);
+    }
+
+    // ── Test 9: @derive(Display) — to_string method ──
+
+    #[test]
+    fn test_derive_display_to_string() {
+        let v = eval(r#"
+            @derive(Display)
+            struct Point { x: int, y: int }
+            let p = Point { x: 3, y: 4 }
+            p.to_string()
+        "#);
+        match v {
+            Value::String(s) => {
+                assert!(s.contains("Point"), "expected Point in: {}", s);
+                assert!(s.contains("x"), "expected x in: {}", s);
+                assert!(s.contains("y"), "expected y in: {}", s);
+            }
+            _ => panic!("expected string, got {:?}", v),
+        }
+    }
+
+    // ── Test 10: @derive(Display) — display method ──
+
+    #[test]
+    fn test_derive_display_display_method() {
+        let v = eval(r#"
+            @derive(Display)
+            struct Color { r: int, g: int, b: int }
+            let c = Color { r: 255, g: 0, b: 128 }
+            c.display()
+        "#);
+        match v {
+            Value::String(s) => {
+                assert!(s.contains("Color"), "expected Color in: {}", s);
+            }
+            _ => panic!("expected string, got {:?}", v),
+        }
+    }
+
+    // ── Test 11: @derive(Clone) — clone method ──
+
+    #[test]
+    fn test_derive_clone() {
+        let v = eval(r#"
+            @derive(Clone)
+            struct Node { value: int }
+            let n = Node { value: 42 }
+            let n2 = n.clone()
+            n2.value
+        "#);
+        assert_eq!(v, Value::Int(42));
+    }
+
+    // ── Test 12: @derive(Eq) — eq method ──
+
+    #[test]
+    fn test_derive_eq() {
+        let v = eval(r#"
+            @derive(Eq)
+            struct Coord { x: int, y: int }
+            let a = Coord { x: 1, y: 2 }
+            let b = Coord { x: 1, y: 2 }
+            a.eq(b)
+        "#);
+        assert_eq!(v, Value::Bool(true));
+    }
+
+    #[test]
+    fn test_derive_eq_false() {
+        let v = eval(r#"
+            @derive(Eq)
+            struct Coord { x: int, y: int }
+            let a = Coord { x: 1, y: 2 }
+            let b = Coord { x: 3, y: 4 }
+            a.eq(b)
+        "#);
+        assert_eq!(v, Value::Bool(false));
+    }
+
+    // ── Test 13: @derive(Default) — default method ──
+
+    #[test]
+    fn test_derive_default() {
+        let v = eval(r#"
+            @derive(Default)
+            struct Counter { count: int, step: int }
+            let c = Counter { count: 0, step: 1 }
+            let d = c.default()
+            d.count
+        "#);
+        assert_eq!(v, Value::Int(0));
+    }
+
+    // ── Test 14: @derive(Display, Clone) — multiple derives ──
+
+    #[test]
+    fn test_derive_multiple() {
+        let v = eval(r#"
+            @derive(Display, Clone)
+            struct Rect { w: int, h: int }
+            let r = Rect { w: 10, h: 5 }
+            let r2 = r.clone()
+            r2.w
+        "#);
+        assert_eq!(v, Value::Int(10));
+    }
+
+    // ── Test 15: Unknown @derive trait → sema error ──
+
+    #[test]
+    fn test_derive_unknown_trait_error() {
+        let errors = sema_errors(r#"
+            @derive(NonExistentTrait)
+            struct Foo { x: int }
+        "#);
+        assert!(!errors.is_empty(), "expected sema error for unknown derive");
+        assert!(errors.iter().any(|e| e.contains("NonExistentTrait")),
+            "errors: {:?}", errors);
+    }
+
+    // ── Test 16: Generic struct parses ──
+
+    #[test]
+    fn test_generic_struct_parses() {
+        let v = eval(r#"
+            struct Pair<T> { first: int, second: int }
+            let p = Pair { first: 1, second: 2 }
+            p.first
+        "#);
+        assert_eq!(v, Value::Int(1));
+    }
+
+    // ── Test 17: Associated type in trait definition ──
+
+    #[test]
+    fn test_associated_type_in_trait() {
+        // Trait with associated type should parse successfully
+        let errors = sema_errors(r#"
+            trait Container {
+                type Item;
+                fn get(self) -> int {
+                    return 0
+                }
+            }
+            struct Box { value: int }
+            impl Container for Box {
+                type Item = int;
+                fn get(self) -> int {
+                    return self.value
+                }
+            }
+        "#);
+        // No conformance errors (get is provided)
+        let conformance_errs: Vec<_> = errors.iter()
+            .filter(|e| e.contains("missing method"))
+            .collect();
+        assert!(conformance_errs.is_empty(), "unexpected conformance errors: {:?}", errors);
+    }
+
+    // ── Test 18: impl Container for Box with associated type and method call ──
+
+    #[test]
+    fn test_associated_type_impl_method_call() {
+        let v = eval(r#"
+            trait Container {
+                type Item;
+                fn get(self) -> int {
+                    return 0
+                }
+            }
+            struct Box { value: int }
+            impl Container for Box {
+                type Item = int;
+                fn get(self) -> int {
+                    return self.value
+                }
+            }
+            let b = Box { value: 99 }
+            b.get()
+        "#);
+        assert_eq!(v, Value::Int(99));
+    }
+
+    // ── Test 19: where clause with multiple bounds parses and runs ──
+
+    #[test]
+    fn test_where_clause_multiple_bounds() {
+        let v = eval(r#"
+            fn process<T>(a: T, b: T) -> bool where T: Display + Eq + Clone {
+                a == b
+            }
+            process(5, 5)
+        "#);
+        assert_eq!(v, Value::Bool(true));
+    }
+
+    // ── Test 20: Generic function — swap ──
+
+    #[test]
+    fn test_generic_swap_array() {
+        let v = eval(r#"
+            fn make_pair<T, U>(a: T, b: U) -> [int] {
+                return [1, 2]
+            }
+            let pair = make_pair(10, "hello")
+            pair[0]
+        "#);
+        assert_eq!(v, Value::Int(1));
+    }
+
+    // ── Test 21: Trait with two methods both provided ──
+
+    #[test]
+    fn test_trait_two_methods_both_provided() {
+        let v = eval(r#"
+            trait Shape {
+                fn area(self) -> float {
+                    return 0.0
+                }
+                fn perimeter(self) -> float {
+                    return 0.0
+                }
+            }
+            struct Square { side: float }
+            impl Shape for Square {
+                fn area(self) -> float {
+                    return self.side * self.side
+                }
+                fn perimeter(self) -> float {
+                    return 4.0 * self.side
+                }
+            }
+            let sq = Square { side: 3.0 }
+            sq.area()
+        "#);
+        assert_eq!(v, Value::Float(9.0));
+    }
+
+    // ── Test 22: @derive(PartialEq) is a valid builtin-derivable trait ──
+
+    #[test]
+    fn test_derive_partial_eq_valid() {
+        let errors = sema_errors(r#"
+            @derive(PartialEq)
+            struct Vec2 { x: float, y: float }
+        "#);
+        let derive_errs: Vec<_> = errors.iter()
+            .filter(|e| e.contains("unknown trait"))
+            .collect();
+        assert!(derive_errs.is_empty(), "PartialEq should be a valid derivable trait, errors: {:?}", errors);
+    }
+
+    // ── Test 23: @derive(Debug) — debug method ──
+
+    #[test]
+    fn test_derive_debug_method() {
+        let v = eval(r#"
+            @derive(Debug)
+            struct Tensor { rank: int }
+            let t = Tensor { rank: 3 }
+            t.debug()
+        "#);
+        match v {
+            Value::String(s) => assert!(s.contains("Tensor")),
+            _ => panic!("expected string"),
+        }
+    }
+
+    // ── Test 24: Recursive generic function ──
+
+    #[test]
+    fn test_generic_fn_recursion() {
+        let v = eval(r#"
+            fn count_down<T>(n: int) -> int {
+                if n <= 0 { return 0 }
+                return 1 + count_down(n - 1)
+            }
+            count_down(5)
+        "#);
+        assert_eq!(v, Value::Int(5));
+    }
+
+    // ── Test 25: impl without trait (regular method) still works ──
+
+    #[test]
+    fn test_impl_no_trait_still_works() {
+        let v = eval(r#"
+            struct Counter { value: int }
+            impl Counter {
+                fn increment(self) -> int {
+                    return self.value + 1
+                }
+            }
+            let c = Counter { value: 10 }
+            c.increment()
+        "#);
+        assert_eq!(v, Value::Int(11));
+    }
+
+    // ── Test 26: @derive(Display) struct with values shown correctly ──
+
+    #[test]
+    fn test_derive_display_contains_field_values() {
+        let v = eval(r#"
+            @derive(Display)
+            struct Person { age: int }
+            let p = Person { age: 30 }
+            p.to_string()
+        "#);
+        match v {
+            Value::String(s) => {
+                assert!(s.contains("30"), "expected field value 30 in: {}", s);
+            }
+            _ => panic!("expected string"),
+        }
+    }
+
+    // ── Test 27: @derive on struct, user also defines a method (override) ──
+
+    #[test]
+    fn test_derive_with_user_method() {
+        let v = eval(r#"
+            @derive(Display)
+            struct Greeting { message: string }
+            impl Greeting {
+                fn custom_greet(self) -> string {
+                    return "Custom: " + self.message
+                }
+            }
+            let g = Greeting { message: "hi" }
+            g.custom_greet()
+        "#);
+        assert_eq!(v, Value::String("Custom: hi".to_string()));
+    }
+}
+
+// ─── v1.9.0 Pattern Matching Polish tests ─────────────────────────────────
+
+#[cfg(test)]
+mod tests_v1_9_0 {
+    use super::*;
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
+
+    fn eval(input: &str) -> Value {
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse_program().unwrap();
+        let mut interp = Interpreter::new();
+        interp.eval_program(&program).unwrap()
+    }
+
+    // ── Test 1: Struct pattern basic (shorthand field binding) ──
+
+    #[test]
+    fn test_struct_pattern_basic() {
+        let v = eval(r#"
+            struct Point { x: int, y: int }
+            let p = Point { x: 3, y: 4 }
+            match p {
+                Point { x, y } -> x + y,
+            }
+        "#);
+        assert_eq!(v, Value::Int(7));
+    }
+
+    // ── Test 2: Struct pattern with rename ──
+
+    #[test]
+    fn test_struct_pattern_rename() {
+        let v = eval(r#"
+            struct Point { x: int, y: int }
+            let p = Point { x: 10, y: 20 }
+            match p {
+                Point { x: px, y: py } -> px,
+            }
+        "#);
+        assert_eq!(v, Value::Int(10));
+    }
+
+    // ── Test 3: Or pattern with 3 literal options ──
+
+    #[test]
+    fn test_or_pattern_three_options() {
+        let v = eval(r#"
+            let n = 2
+            match n {
+                1 | 2 | 3 -> "small",
+                _ -> "big",
+            }
+        "#);
+        assert_eq!(v, Value::String("small".to_string()));
+    }
+
+    // ── Test 4: Or pattern not matching — falls through to wildcard ──
+
+    #[test]
+    fn test_or_pattern_fallthrough() {
+        let v = eval(r#"
+            let n = 7
+            match n {
+                1 | 2 | 3 -> "small",
+                _ -> "big",
+            }
+        "#);
+        assert_eq!(v, Value::String("big".to_string()));
+    }
+
+    // ── Test 5: Or pattern with 2 bool options ──
+
+    #[test]
+    fn test_or_pattern_bool() {
+        let v = eval(r#"
+            let b = false
+            match b {
+                true | false -> "bool",
+            }
+        "#);
+        assert_eq!(v, Value::String("bool".to_string()));
+    }
+
+    // ── Test 6: Guard clause — positive case ──
+
+    #[test]
+    fn test_guard_positive() {
+        let v = eval(r#"
+            let n = 5
+            match n {
+                x if x > 0 -> "positive",
+                _ -> "other",
+            }
+        "#);
+        assert_eq!(v, Value::String("positive".to_string()));
+    }
+
+    // ── Test 7: Guard clause — guard fails, falls to next arm ──
+
+    #[test]
+    fn test_guard_fallthrough() {
+        let v = eval(r#"
+            let n = -3
+            match n {
+                x if x > 0 -> "positive",
+                _ -> "other",
+            }
+        "#);
+        assert_eq!(v, Value::String("other".to_string()));
+    }
+
+    // ── Test 8: Guard with enum variant ──
+
+    #[test]
+    fn test_guard_with_enum() {
+        let v = eval(r#"
+            let opt = Option::Some(10)
+            match opt {
+                Some(x) if x > 5 -> "big",
+                Some(x) -> "small",
+                None -> "none",
+            }
+        "#);
+        assert_eq!(v, Value::String("big".to_string()));
+    }
+
+    // ── Test 9: Guard with enum — small value ──
+
+    #[test]
+    fn test_guard_with_enum_small() {
+        let v = eval(r#"
+            let opt = Option::Some(3)
+            match opt {
+                Some(x) if x > 5 -> "big",
+                Some(x) -> "small",
+                None -> "none",
+            }
+        "#);
+        assert_eq!(v, Value::String("small".to_string()));
+    }
+
+    // ── Test 10: Struct let destructuring — use one field ──
+
+    #[test]
+    fn test_let_struct_destructure_one_field() {
+        let v = eval(r#"
+            struct Point { x: int, y: int }
+            let p = Point { x: 42, y: 99 }
+            let Point { x, y } = p
+            x
+        "#);
+        assert_eq!(v, Value::Int(42));
+    }
+
+    // ── Test 11: Struct let destructuring — use both fields ──
+
+    #[test]
+    fn test_let_struct_destructure_both_fields() {
+        let v = eval(r#"
+            struct Point { x: int, y: int }
+            let p = Point { x: 6, y: 7 }
+            let Point { x, y } = p
+            x * y
+        "#);
+        assert_eq!(v, Value::Int(42));
+    }
+
+    // ── Test 12: Struct pattern in match with string field ──
+
+    #[test]
+    fn test_struct_pattern_string_field() {
+        let v = eval(r#"
+            struct Person { name: string, age: int }
+            let p = Person { name: "Alice", age: 30 }
+            match p {
+                Person { name, age } -> age,
+            }
+        "#);
+        assert_eq!(v, Value::Int(30));
+    }
+
+    // ── Test 13: Or pattern — match first option ──
+
+    #[test]
+    fn test_or_pattern_first_option() {
+        let v = eval(r#"
+            let n = 1
+            match n {
+                1 | 2 -> "one or two",
+                _ -> "other",
+            }
+        "#);
+        assert_eq!(v, Value::String("one or two".to_string()));
+    }
+
+    // ── Test 14: Guard + struct pattern combination ──
+
+    #[test]
+    fn test_guard_with_struct_pattern() {
+        let v = eval(r#"
+            struct Score { value: int }
+            let s = Score { value: 95 }
+            match s {
+                Score { value } if value >= 90 -> "A",
+                Score { value } if value >= 80 -> "B",
+                Score { value } -> "C",
+            }
+        "#);
+        assert_eq!(v, Value::String("A".to_string()));
+    }
+
+    // ── Test 15: Struct let destructuring + computation ──
+
+    #[test]
+    fn test_let_struct_destructure_compute() {
+        let v = eval(r#"
+            struct Rect { width: int, height: int }
+            let r = Rect { width: 8, height: 5 }
+            let Rect { width, height } = r
+            width * height
+        "#);
+        assert_eq!(v, Value::Int(40));
+    }
+
+    // ── Test 16: Nested or pattern (right-associative) ──
+
+    #[test]
+    fn test_or_pattern_nested() {
+        let v = eval(r#"
+            let n = 5
+            match n {
+                1 | 3 | 5 | 7 -> "odd-small",
+                _ -> "other",
+            }
+        "#);
+        assert_eq!(v, Value::String("odd-small".to_string()));
+    }
+
+    // ── Test 17: Match with catch-all still works (no false exhaustiveness warning) ──
+
+    #[test]
+    fn test_match_with_catchall() {
+        let v = eval(r#"
+            let x = 42
+            match x {
+                0 -> "zero",
+                _ -> "nonzero",
+            }
+        "#);
+        assert_eq!(v, Value::String("nonzero".to_string()));
+    }
+
+    // ── Test 18: Struct pattern rename then use renamed binding ──
+
+    #[test]
+    fn test_struct_pattern_rename_use() {
+        let v = eval(r#"
+            struct Circle { radius: int }
+            let c = Circle { radius: 7 }
+            match c {
+                Circle { radius: r } -> r * 2,
+            }
+        "#);
+        assert_eq!(v, Value::Int(14));
+    }
+
+    // ── Test 19: Guard with equality check ──
+
+    #[test]
+    fn test_guard_equality() {
+        let v = eval(r#"
+            let name = "Alice"
+            match name {
+                s if s == "Alice" -> "found Alice",
+                _ -> "not Alice",
+            }
+        "#);
+        assert_eq!(v, Value::String("found Alice".to_string()));
+    }
+
+    // ── Test 20: Multiple guards — second one matches ──
+
+    #[test]
+    fn test_multiple_guards_second_matches() {
+        let v = eval(r#"
+            let n = 15
+            match n {
+                x if x < 10 -> "small",
+                x if x < 20 -> "medium",
+                _ -> "large",
+            }
+        "#);
+        assert_eq!(v, Value::String("medium".to_string()));
     }
 }

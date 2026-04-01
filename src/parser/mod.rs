@@ -97,7 +97,7 @@ impl Parser {
                 Ok(Item::Function(decl))
             }
             TokenKind::Struct => {
-                let mut decl = self.parse_struct_decl()?;
+                let mut decl = self.parse_struct_decl_with_annotations(annotations)?;
                 decl.doc_comment = doc_lines;
                 Ok(Item::Struct(decl))
             }
@@ -141,6 +141,14 @@ impl Parser {
     fn parse_fn_decl_with_annotations(&mut self, annotations: Vec<crate::ast::Annotation>) -> ParseResult<FnDecl> {
         let span = self.expect(TokenKind::Fn)?.span;
         let name = self.expect_identifier()?;
+
+        // Optional generic params: `fn foo<T: Bound, U>(...)`
+        let generic_params = if self.check(&TokenKind::Less) {
+            Some(self.parse_generic_params()?)
+        } else {
+            None
+        };
+
         self.expect(TokenKind::LParen)?;
         let params = self.parse_params()?;
         self.expect(TokenKind::RParen)?;
@@ -152,8 +160,61 @@ impl Parser {
             None
         };
 
+        // Optional where clause: `where T: Display + Eq`
+        let where_clause = self.parse_where_clause()?;
+
         let body = self.parse_block()?;
-        Ok(FnDecl { name, params, return_type, body, annotations, doc_comment: Vec::new(), span })
+        Ok(FnDecl { name, params, return_type, body, annotations, doc_comment: Vec::new(), span, generic_params, where_clause })
+    }
+
+    /// Parse generic type parameters: `<T>` or `<T: Bound1 + Bound2, U>`
+    fn parse_generic_params(&mut self) -> ParseResult<GenericParams> {
+        self.expect(TokenKind::Less)?;
+        let mut params = Vec::new();
+        let mut bounds = Vec::new();
+        loop {
+            let param_name = self.expect_identifier()?;
+            params.push(param_name.clone());
+            // Check for inline bounds: `T: Bound1 + Bound2`
+            if self.check(&TokenKind::Colon) {
+                self.advance();
+                let mut trait_names = Vec::new();
+                trait_names.push(self.expect_identifier()?);
+                while self.check(&TokenKind::Plus) {
+                    self.advance();
+                    trait_names.push(self.expect_identifier()?);
+                }
+                bounds.push(TraitBound { type_param: param_name, traits: trait_names });
+            }
+            if !self.check(&TokenKind::Comma) { break; }
+            self.advance();
+            if self.check(&TokenKind::Greater) { break; }
+        }
+        self.expect(TokenKind::Greater)?;
+        Ok(GenericParams { params, bounds })
+    }
+
+    /// Parse a `where` clause: `where T: Bound1 + Bound2, U: Bound3`
+    fn parse_where_clause(&mut self) -> ParseResult<Vec<TraitBound>> {
+        let mut bounds = Vec::new();
+        if !self.check(&TokenKind::Where) { return Ok(bounds); }
+        self.advance(); // consume 'where'
+        loop {
+            let param = self.expect_identifier()?;
+            self.expect(TokenKind::Colon)?;
+            let mut traits = Vec::new();
+            traits.push(self.expect_identifier()?);
+            while self.check(&TokenKind::Plus) {
+                self.advance();
+                traits.push(self.expect_identifier()?);
+            }
+            bounds.push(TraitBound { type_param: param, traits });
+            if !self.check(&TokenKind::Comma) { break; }
+            self.advance();
+            // Stop at LBrace (start of body)
+            if self.check(&TokenKind::LBrace) { break; }
+        }
+        Ok(bounds)
     }
 
     /// Parse zero or more `@annotation` markers before a declaration.
@@ -188,6 +249,22 @@ impl Parser {
                         crate::ast::Annotation::Simd
                     }
                 }
+                "derive" => {
+                    // @derive(Display, Eq, Clone)
+                    self.expect(TokenKind::LParen)?;
+                    let mut traits = Vec::new();
+                    if !self.check(&TokenKind::RParen) {
+                        traits.push(self.expect_identifier()?);
+                        while self.check(&TokenKind::Comma) {
+                            self.advance();
+                            if !self.check(&TokenKind::RParen) {
+                                traits.push(self.expect_identifier()?);
+                            }
+                        }
+                    }
+                    self.expect(TokenKind::RParen)?;
+                    crate::ast::Annotation::Derive(traits)
+                }
                 other => crate::ast::Annotation::Unknown(other.to_string()),
             };
             annotations.push(ann);
@@ -220,9 +297,22 @@ impl Parser {
         Ok(Param { name, ty, span })
     }
 
-    fn parse_struct_decl(&mut self) -> ParseResult<StructDecl> {
+    fn parse_struct_decl_with_annotations(&mut self, annotations: Vec<crate::ast::Annotation>) -> ParseResult<StructDecl> {
         let span = self.expect(TokenKind::Struct)?.span;
         let name = self.expect_identifier()?;
+
+        // Optional generic params: `struct Pair<T> { ... }`
+        let generic_params = if self.check(&TokenKind::Less) {
+            Some(self.parse_generic_params()?)
+        } else {
+            None
+        };
+
+        // Extract @derive traits from annotations
+        let derive_traits: Vec<String> = annotations.iter()
+            .flat_map(|a| if let crate::ast::Annotation::Derive(traits) = a { traits.clone() } else { vec![] })
+            .collect();
+
         self.expect(TokenKind::LBrace)?;
         let mut fields = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
@@ -236,7 +326,7 @@ impl Parser {
             }
         }
         self.expect(TokenKind::RBrace)?;
-        Ok(StructDecl { name, fields, doc_comment: Vec::new(), span })
+        Ok(StructDecl { name, fields, doc_comment: Vec::new(), span, generic_params, derive_traits })
     }
 
     fn parse_enum_decl(&mut self) -> ParseResult<EnumDecl> {
@@ -273,11 +363,20 @@ impl Parser {
         let name = self.expect_identifier()?;
         self.expect(TokenKind::LBrace)?;
         let mut methods = Vec::new();
+        let mut associated_types = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
-            methods.push(self.parse_fn_decl()?);
+            // `type Item;` — associated type declaration
+            if self.check(&TokenKind::Type) {
+                self.advance(); // consume 'type'
+                let assoc_name = self.expect_identifier()?;
+                self.eat_semicolon();
+                associated_types.push(assoc_name);
+            } else {
+                methods.push(self.parse_fn_decl()?);
+            }
         }
         self.expect(TokenKind::RBrace)?;
-        Ok(TraitDecl { name, methods, span })
+        Ok(TraitDecl { name, methods, span, associated_types })
     }
 
     fn parse_impl_block(&mut self) -> ParseResult<ImplBlock> {
@@ -294,11 +393,22 @@ impl Parser {
 
         self.expect(TokenKind::LBrace)?;
         let mut methods = Vec::new();
+        let mut associated_type_defs = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
-            methods.push(self.parse_fn_decl()?);
+            // `type Item = int` — associated type definition
+            if self.check(&TokenKind::Type) {
+                self.advance(); // consume 'type'
+                let assoc_name = self.expect_identifier()?;
+                self.expect(TokenKind::Equal)?;
+                let ty = self.parse_type()?;
+                self.eat_semicolon();
+                associated_type_defs.push((assoc_name, ty));
+            } else {
+                methods.push(self.parse_fn_decl()?);
+            }
         }
         self.expect(TokenKind::RBrace)?;
-        Ok(ImplBlock { target, trait_name, methods, span })
+        Ok(ImplBlock { target, trait_name, methods, span, associated_type_defs })
     }
 
     // ─── Types ──────────────────────────────────────────────────────────
@@ -400,6 +510,19 @@ impl Parser {
         } else {
             false
         };
+        // Check if this is a destructuring let: `let Point { x, y } = expr`
+        // We detect: Identifier followed by `{`
+        let is_struct_destructure = matches!(
+            (&self.peek().kind, &self.peek_at(1).kind),
+            (TokenKind::Identifier(_), TokenKind::LBrace)
+        );
+        if is_struct_destructure {
+            let pattern = self.parse_pattern_atom()?;
+            self.expect(TokenKind::Equal)?;
+            let value = self.parse_expr()?;
+            self.eat_semicolon();
+            return Ok(Stmt::LetPattern { pattern, value: Box::new(value), mutable, span });
+        }
         let name = self.expect_identifier()?;
         let ty = if self.check(&TokenKind::Colon) {
             self.advance();
@@ -834,9 +957,16 @@ impl Parser {
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
             let arm_span = self.current_span();
             let pattern = self.parse_pattern()?;
+            // Optional guard: `if <expr>`
+            let guard = if self.check(&TokenKind::If) {
+                self.advance();
+                Some(self.parse_expr()?)
+            } else {
+                None
+            };
             self.expect(TokenKind::Arrow)?;
             let body = self.parse_expr()?;
-            arms.push(MatchArm { pattern, body, span: arm_span });
+            arms.push(MatchArm { pattern, guard, body, span: arm_span });
             if !self.check(&TokenKind::RBrace) {
                 self.expect(TokenKind::Comma)?;
             }
@@ -846,6 +976,19 @@ impl Parser {
     }
 
     fn parse_pattern(&mut self) -> ParseResult<Pattern> {
+        let pat = self.parse_pattern_atom()?;
+        // Check for or-pattern: `pat | pat | ...`
+        if self.check(&TokenKind::Bar) {
+            let span = pat.span_of();
+            self.advance(); // consume `|`
+            let right = self.parse_pattern()?; // parse rest recursively (right-assoc)
+            Ok(Pattern::Or(Box::new(pat), Box::new(right), span))
+        } else {
+            Ok(pat)
+        }
+    }
+
+    fn parse_pattern_atom(&mut self) -> ParseResult<Pattern> {
         let tok = self.peek();
         match &tok.kind {
             TokenKind::Identifier(name) if name == "_" => {
@@ -886,6 +1029,26 @@ impl Parser {
                     }
                     self.expect(TokenKind::RParen)?;
                     Ok(Pattern::Constructor { name: constructor_name, fields, span })
+                } else if self.check(&TokenKind::LBrace) && constructor_name == name {
+                    // Struct pattern: `Point { x, y }` or `Point { x: px, y: py }`
+                    self.advance(); // consume `{`
+                    let mut fields = Vec::new();
+                    while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
+                        let field_name = self.expect_identifier()?;
+                        let sub_pattern = if self.check(&TokenKind::Colon) {
+                            self.advance(); // consume `:`
+                            self.parse_pattern_atom()?
+                        } else {
+                            // Shorthand: `x` means bind field x to variable x
+                            Pattern::Ident(field_name.clone(), self.current_span())
+                        };
+                        fields.push((field_name, sub_pattern));
+                        if !self.check(&TokenKind::RBrace) {
+                            self.expect(TokenKind::Comma)?;
+                        }
+                    }
+                    self.expect(TokenKind::RBrace)?;
+                    Ok(Pattern::Struct { name, fields, span })
                 } else if constructor_name != name {
                     // Qualified path with no fields: Shape::None etc.
                     Ok(Pattern::Constructor { name: constructor_name, fields: vec![], span })
@@ -1073,6 +1236,11 @@ impl Parser {
         &self.tokens[self.pos]
     }
 
+    fn peek_at(&self, offset: usize) -> &Token {
+        let idx = (self.pos + offset).min(self.tokens.len() - 1);
+        &self.tokens[idx]
+    }
+
     fn peek_kind(&self) -> &TokenKind {
         &self.tokens[self.pos].kind
     }
@@ -1224,6 +1392,163 @@ mod tests {
             // Success
         } else {
             panic!("expected pipeline expression");
+        }
+    }
+}
+
+// ─── v1.8.0 Parser Tests ─────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests_v1_8_0 {
+    use super::*;
+    use crate::lexer::Lexer;
+
+    fn parse(input: &str) -> Program {
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        parser.parse_program().unwrap()
+    }
+
+    // Test: generic function parses with type params
+    #[test]
+    fn test_generic_fn_parses() {
+        let prog = parse("fn id<T>(x: T) -> T { x }");
+        if let Item::Function(f) = &prog.items[0] {
+            assert_eq!(f.name, "id");
+            let gp = f.generic_params.as_ref().expect("expected generic params");
+            assert_eq!(gp.params, vec!["T".to_string()]);
+            assert!(f.where_clause.is_empty());
+        } else {
+            panic!("expected function");
+        }
+    }
+
+    // Test: generic function with inline bound
+    #[test]
+    fn test_generic_fn_inline_bound_parses() {
+        let prog = parse("fn print_it<T: Display>(x: T) { show(x) }");
+        if let Item::Function(f) = &prog.items[0] {
+            let gp = f.generic_params.as_ref().expect("expected generic params");
+            assert_eq!(gp.params, vec!["T".to_string()]);
+            assert_eq!(gp.bounds.len(), 1);
+            assert_eq!(gp.bounds[0].type_param, "T");
+            assert_eq!(gp.bounds[0].traits, vec!["Display".to_string()]);
+        } else {
+            panic!("expected function");
+        }
+    }
+
+    // Test: generic function with where clause
+    #[test]
+    fn test_generic_fn_where_clause_parses() {
+        let prog = parse("fn f<T>(x: T) where T: Eq + Clone { x }");
+        if let Item::Function(f) = &prog.items[0] {
+            assert!(!f.where_clause.is_empty());
+            assert_eq!(f.where_clause[0].type_param, "T");
+            assert!(f.where_clause[0].traits.contains(&"Eq".to_string()));
+            assert!(f.where_clause[0].traits.contains(&"Clone".to_string()));
+        } else {
+            panic!("expected function");
+        }
+    }
+
+    // Test: generic struct parses
+    #[test]
+    fn test_generic_struct_parses() {
+        let prog = parse("struct Pair<T, U> { first: int, second: int }");
+        if let Item::Struct(s) = &prog.items[0] {
+            assert_eq!(s.name, "Pair");
+            let gp = s.generic_params.as_ref().expect("generic params");
+            assert_eq!(gp.params, vec!["T".to_string(), "U".to_string()]);
+        } else {
+            panic!("expected struct");
+        }
+    }
+
+    // Test: @derive annotation on struct
+    #[test]
+    fn test_derive_annotation_parses() {
+        let prog = parse("@derive(Display, Eq, Clone) struct Point { x: int, y: int }");
+        if let Item::Struct(s) = &prog.items[0] {
+            assert_eq!(s.derive_traits, vec!["Display", "Eq", "Clone"]);
+        } else {
+            panic!("expected struct");
+        }
+    }
+
+    // Test: @derive with single trait
+    #[test]
+    fn test_derive_single_trait_parses() {
+        let prog = parse("@derive(Debug) struct Foo { x: int }");
+        if let Item::Struct(s) = &prog.items[0] {
+            assert_eq!(s.derive_traits, vec!["Debug".to_string()]);
+        } else {
+            panic!("expected struct");
+        }
+    }
+
+    // Test: trait with associated type
+    #[test]
+    fn test_trait_associated_type_parses() {
+        let prog = parse("trait Container { type Item; fn get(self) -> int { return 0 } }");
+        if let Item::Trait(t) = &prog.items[0] {
+            assert_eq!(t.name, "Container");
+            assert!(t.associated_types.contains(&"Item".to_string()));
+            assert_eq!(t.methods.len(), 1);
+            assert_eq!(t.methods[0].name, "get");
+        } else {
+            panic!("expected trait");
+        }
+    }
+
+    // Test: impl with associated type def
+    #[test]
+    fn test_impl_associated_type_def_parses() {
+        let prog = parse("impl MyTrait for Foo { type Item = int; fn get(self) -> int { return 0 } }");
+        if let Item::Impl(imp) = &prog.items[0] {
+            assert_eq!(imp.associated_type_defs.len(), 1);
+            assert_eq!(imp.associated_type_defs[0].0, "Item");
+            assert_eq!(imp.methods.len(), 1);
+        } else {
+            panic!("expected impl block");
+        }
+    }
+
+    // Test: no generic params → generic_params is None
+    #[test]
+    fn test_no_generic_params() {
+        let prog = parse("fn simple(x: int) -> int { x }");
+        if let Item::Function(f) = &prog.items[0] {
+            assert!(f.generic_params.is_none());
+            assert!(f.where_clause.is_empty());
+        } else {
+            panic!("expected function");
+        }
+    }
+
+    // Test: no derive → derive_traits is empty
+    #[test]
+    fn test_no_derive_empty() {
+        let prog = parse("struct Plain { x: int }");
+        if let Item::Struct(s) = &prog.items[0] {
+            assert!(s.derive_traits.is_empty());
+        } else {
+            panic!("expected struct");
+        }
+    }
+
+    // Test: multiple type params
+    #[test]
+    fn test_multiple_type_params_parses() {
+        let prog = parse("fn zip<A, B>(a: A, b: B) -> int { 0 }");
+        if let Item::Function(f) = &prog.items[0] {
+            let gp = f.generic_params.as_ref().expect("generic params");
+            assert_eq!(gp.params.len(), 2);
+            assert_eq!(gp.params[0], "A");
+            assert_eq!(gp.params[1], "B");
+        } else {
+            panic!("expected function");
         }
     }
 }
