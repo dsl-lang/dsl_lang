@@ -1291,6 +1291,12 @@ impl Interpreter {
             }
             Stmt::Break(_) => Err(EvalError { message: String::new(), signal: Some(Signal::Break) }),
             Stmt::Continue(_) => Err(EvalError { message: String::new(), signal: Some(Signal::Continue) }),
+
+            Stmt::LetPattern { pattern, value, .. } => {
+                let val = self.eval_expr(value)?;
+                self.bind_pattern(pattern, &val);
+                Ok(val)
+            }
         }
     }
 
@@ -1530,6 +1536,14 @@ impl Interpreter {
                     if self.pattern_matches(&arm.pattern, &val) {
                         env_push(&mut self.env);
                         self.bind_pattern(&arm.pattern, &val);
+                        // Evaluate guard if present
+                        if let Some(guard) = &arm.guard {
+                            let guard_val = self.eval_expr(guard)?;
+                            if guard_val != Value::Bool(true) {
+                                env_pop(&mut self.env);
+                                continue;
+                            }
+                        }
                         let result = self.eval_expr(&arm.body);
                         env_pop(&mut self.env);
                         return result;
@@ -6714,6 +6728,31 @@ impl Interpreter {
                     false
                 }
             }
+            Pattern::Struct { name, fields, .. } => {
+                if let Value::Struct { name: struct_name, fields: struct_fields } = val {
+                    // Allow matching if struct name matches (or skip name check as a fallback)
+                    if struct_name != name {
+                        return false;
+                    }
+                    // Recursively match each field pattern
+                    for (field_name, sub_pat) in fields {
+                        match struct_fields.get(field_name) {
+                            Some(field_val) => {
+                                if !self.pattern_matches(sub_pat, field_val) {
+                                    return false;
+                                }
+                            }
+                            None => return false,
+                        }
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+            Pattern::Or(left, right, _) => {
+                self.pattern_matches(left, val) || self.pattern_matches(right, val)
+            }
         }
     }
 
@@ -6728,6 +6767,24 @@ impl Interpreter {
                         self.bind_pattern(pat, v);
                     }
                 }
+            }
+            Pattern::Struct { fields, .. } => {
+                if let Value::Struct { fields: struct_fields, .. } = val {
+                    for (field_name, sub_pat) in fields {
+                        if let Some(field_val) = struct_fields.get(field_name) {
+                            self.bind_pattern(sub_pat, field_val);
+                        }
+                    }
+                }
+            }
+            Pattern::Or(left, right, _) => {
+                // Bind whichever branch matched first
+                if self.pattern_matches(left, val) {
+                    self.bind_pattern(left, val);
+                } else if self.pattern_matches(right, val) {
+                    self.bind_pattern(right, val);
+                }
+                // If neither matched (shouldn't happen since we only bind after match), do nothing
             }
             _ => {}
         }
@@ -10915,5 +10972,304 @@ mod tests_v1_8_0 {
             g.custom_greet()
         "#);
         assert_eq!(v, Value::String("Custom: hi".to_string()));
+    }
+}
+
+// ─── v1.9.0 Pattern Matching Polish tests ─────────────────────────────────
+
+#[cfg(test)]
+mod tests_v1_9_0 {
+    use super::*;
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
+
+    fn eval(input: &str) -> Value {
+        let mut lexer = Lexer::new(input);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse_program().unwrap();
+        let mut interp = Interpreter::new();
+        interp.eval_program(&program).unwrap()
+    }
+
+    // ── Test 1: Struct pattern basic (shorthand field binding) ──
+
+    #[test]
+    fn test_struct_pattern_basic() {
+        let v = eval(r#"
+            struct Point { x: int, y: int }
+            let p = Point { x: 3, y: 4 }
+            match p {
+                Point { x, y } -> x + y,
+            }
+        "#);
+        assert_eq!(v, Value::Int(7));
+    }
+
+    // ── Test 2: Struct pattern with rename ──
+
+    #[test]
+    fn test_struct_pattern_rename() {
+        let v = eval(r#"
+            struct Point { x: int, y: int }
+            let p = Point { x: 10, y: 20 }
+            match p {
+                Point { x: px, y: py } -> px,
+            }
+        "#);
+        assert_eq!(v, Value::Int(10));
+    }
+
+    // ── Test 3: Or pattern with 3 literal options ──
+
+    #[test]
+    fn test_or_pattern_three_options() {
+        let v = eval(r#"
+            let n = 2
+            match n {
+                1 | 2 | 3 -> "small",
+                _ -> "big",
+            }
+        "#);
+        assert_eq!(v, Value::String("small".to_string()));
+    }
+
+    // ── Test 4: Or pattern not matching — falls through to wildcard ──
+
+    #[test]
+    fn test_or_pattern_fallthrough() {
+        let v = eval(r#"
+            let n = 7
+            match n {
+                1 | 2 | 3 -> "small",
+                _ -> "big",
+            }
+        "#);
+        assert_eq!(v, Value::String("big".to_string()));
+    }
+
+    // ── Test 5: Or pattern with 2 bool options ──
+
+    #[test]
+    fn test_or_pattern_bool() {
+        let v = eval(r#"
+            let b = false
+            match b {
+                true | false -> "bool",
+            }
+        "#);
+        assert_eq!(v, Value::String("bool".to_string()));
+    }
+
+    // ── Test 6: Guard clause — positive case ──
+
+    #[test]
+    fn test_guard_positive() {
+        let v = eval(r#"
+            let n = 5
+            match n {
+                x if x > 0 -> "positive",
+                _ -> "other",
+            }
+        "#);
+        assert_eq!(v, Value::String("positive".to_string()));
+    }
+
+    // ── Test 7: Guard clause — guard fails, falls to next arm ──
+
+    #[test]
+    fn test_guard_fallthrough() {
+        let v = eval(r#"
+            let n = -3
+            match n {
+                x if x > 0 -> "positive",
+                _ -> "other",
+            }
+        "#);
+        assert_eq!(v, Value::String("other".to_string()));
+    }
+
+    // ── Test 8: Guard with enum variant ──
+
+    #[test]
+    fn test_guard_with_enum() {
+        let v = eval(r#"
+            let opt = Option::Some(10)
+            match opt {
+                Some(x) if x > 5 -> "big",
+                Some(x) -> "small",
+                None -> "none",
+            }
+        "#);
+        assert_eq!(v, Value::String("big".to_string()));
+    }
+
+    // ── Test 9: Guard with enum — small value ──
+
+    #[test]
+    fn test_guard_with_enum_small() {
+        let v = eval(r#"
+            let opt = Option::Some(3)
+            match opt {
+                Some(x) if x > 5 -> "big",
+                Some(x) -> "small",
+                None -> "none",
+            }
+        "#);
+        assert_eq!(v, Value::String("small".to_string()));
+    }
+
+    // ── Test 10: Struct let destructuring — use one field ──
+
+    #[test]
+    fn test_let_struct_destructure_one_field() {
+        let v = eval(r#"
+            struct Point { x: int, y: int }
+            let p = Point { x: 42, y: 99 }
+            let Point { x, y } = p
+            x
+        "#);
+        assert_eq!(v, Value::Int(42));
+    }
+
+    // ── Test 11: Struct let destructuring — use both fields ──
+
+    #[test]
+    fn test_let_struct_destructure_both_fields() {
+        let v = eval(r#"
+            struct Point { x: int, y: int }
+            let p = Point { x: 6, y: 7 }
+            let Point { x, y } = p
+            x * y
+        "#);
+        assert_eq!(v, Value::Int(42));
+    }
+
+    // ── Test 12: Struct pattern in match with string field ──
+
+    #[test]
+    fn test_struct_pattern_string_field() {
+        let v = eval(r#"
+            struct Person { name: string, age: int }
+            let p = Person { name: "Alice", age: 30 }
+            match p {
+                Person { name, age } -> age,
+            }
+        "#);
+        assert_eq!(v, Value::Int(30));
+    }
+
+    // ── Test 13: Or pattern — match first option ──
+
+    #[test]
+    fn test_or_pattern_first_option() {
+        let v = eval(r#"
+            let n = 1
+            match n {
+                1 | 2 -> "one or two",
+                _ -> "other",
+            }
+        "#);
+        assert_eq!(v, Value::String("one or two".to_string()));
+    }
+
+    // ── Test 14: Guard + struct pattern combination ──
+
+    #[test]
+    fn test_guard_with_struct_pattern() {
+        let v = eval(r#"
+            struct Score { value: int }
+            let s = Score { value: 95 }
+            match s {
+                Score { value } if value >= 90 -> "A",
+                Score { value } if value >= 80 -> "B",
+                Score { value } -> "C",
+            }
+        "#);
+        assert_eq!(v, Value::String("A".to_string()));
+    }
+
+    // ── Test 15: Struct let destructuring + computation ──
+
+    #[test]
+    fn test_let_struct_destructure_compute() {
+        let v = eval(r#"
+            struct Rect { width: int, height: int }
+            let r = Rect { width: 8, height: 5 }
+            let Rect { width, height } = r
+            width * height
+        "#);
+        assert_eq!(v, Value::Int(40));
+    }
+
+    // ── Test 16: Nested or pattern (right-associative) ──
+
+    #[test]
+    fn test_or_pattern_nested() {
+        let v = eval(r#"
+            let n = 5
+            match n {
+                1 | 3 | 5 | 7 -> "odd-small",
+                _ -> "other",
+            }
+        "#);
+        assert_eq!(v, Value::String("odd-small".to_string()));
+    }
+
+    // ── Test 17: Match with catch-all still works (no false exhaustiveness warning) ──
+
+    #[test]
+    fn test_match_with_catchall() {
+        let v = eval(r#"
+            let x = 42
+            match x {
+                0 -> "zero",
+                _ -> "nonzero",
+            }
+        "#);
+        assert_eq!(v, Value::String("nonzero".to_string()));
+    }
+
+    // ── Test 18: Struct pattern rename then use renamed binding ──
+
+    #[test]
+    fn test_struct_pattern_rename_use() {
+        let v = eval(r#"
+            struct Circle { radius: int }
+            let c = Circle { radius: 7 }
+            match c {
+                Circle { radius: r } -> r * 2,
+            }
+        "#);
+        assert_eq!(v, Value::Int(14));
+    }
+
+    // ── Test 19: Guard with equality check ──
+
+    #[test]
+    fn test_guard_equality() {
+        let v = eval(r#"
+            let name = "Alice"
+            match name {
+                s if s == "Alice" -> "found Alice",
+                _ -> "not Alice",
+            }
+        "#);
+        assert_eq!(v, Value::String("found Alice".to_string()));
+    }
+
+    // ── Test 20: Multiple guards — second one matches ──
+
+    #[test]
+    fn test_multiple_guards_second_matches() {
+        let v = eval(r#"
+            let n = 15
+            match n {
+                x if x < 10 -> "small",
+                x if x < 20 -> "medium",
+                _ -> "large",
+            }
+        "#);
+        assert_eq!(v, Value::String("medium".to_string()));
     }
 }

@@ -4,6 +4,55 @@ This file records architectural and language design decisions with rationale. Ne
 
 ---
 
+## 2026-04-01: v1.9.0 — Pattern Matching Polish
+
+**Decision:** Implement four major pattern matching improvements: struct patterns, guard clauses, or-patterns, and struct destructuring `let`.
+
+**Rationale:** Pattern matching is central to DSL-Lang's functional programming paradigm. The v1.8.0 type system introduced structs with field access; the natural complement is destructuring them in match arms and `let` bindings — the same ergonomic pattern Rust and Scala provide. Guard clauses (`if`) and or-patterns (`|`) reduce boilerplate and make match expressions significantly more expressive for ML use cases (e.g., matching on metric values with range guards).
+
+**Implemented:**
+
+1. **AST** (`src/ast/mod.rs`):
+   - `Pattern::Struct { name, fields: Vec<(String, Pattern)>, span }` — struct pattern with optional rename per field
+   - `Pattern::Or(Box<Pattern>, Box<Pattern>, Span)` — or-pattern for `1 | 2 | 3`
+   - `MatchArm.guard: Option<Expr>` — optional guard expression
+   - `Stmt::LetPattern { pattern, value, mutable, span }` — destructuring let
+   - `Pattern::span_of()` helper method
+   - `expr_span()` public helper function
+
+2. **Parser** (`src/parser/mod.rs`):
+   - Split `parse_pattern()` into `parse_pattern()` (handles `|`) and `parse_pattern_atom()` (handles one atom)
+   - Struct pattern parsing: `Ident { field, field: rename, ... }`
+   - Guard parsing: after pattern, check for `if` before `->` arrow
+   - `parse_let_stmt()`: detects `Identifier LBrace` lookahead to parse `LetPattern`
+   - `peek_at(offset)` helper method added
+
+3. **Interpreter** (`src/codegen/mod.rs`):
+   - `pattern_matches()`: added `Struct` and `Or` variants
+   - `bind_pattern()`: added `Struct` and `Or` variants
+   - `eval_stmt()`: added `LetPattern` case
+   - `eval_expr()` Match: guard evaluation with `continue` on guard failure
+
+4. **Sema** (`src/sema/mod.rs`):
+   - `bind_pattern_names_mut()`: handles `Struct`, `Or` patterns
+   - `analyze_stmt()`: handles `LetPattern`
+   - Exhaustiveness heuristic: warns to stderr when no arm has a catch-all wildcard/ident without a guard
+
+5. **Type inference** (`src/types/infer.rs`):
+   - `infer_pattern()`: handles `Struct` and `Or` patterns with fresh type vars
+   - `infer_stmt()`: handles `LetPattern`
+   - Match arm inference: propagates guard expression through type checker
+
+6. **Formatter** (`src/fmt/mod.rs`): pretty-prints `Struct`, `Or` patterns, guard clauses, `LetPattern`
+
+7. **Linter** (`src/lint/mod.rs`): `collect_refs_in_pattern` and `stmt_span` handle new variants
+
+**Tests:** 20 new tests in `tests_v1_9_0` covering all five features.
+
+**Date:** 2026-04-01
+
+---
+
 ## 2026-04-01: v1.8.0 — Generic Type Parameters, Trait Bounds, @derive, Associated Types, where Clauses
 
 **Decision:** Implement proper generic type parameters, trait bounds, trait conformance checking, `@derive` annotations, associated types, and `where` clauses.

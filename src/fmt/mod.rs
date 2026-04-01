@@ -253,6 +253,13 @@ impl Formatter {
             }
             Stmt::Break(_) => self.writeln_indented("break"),
             Stmt::Continue(_) => self.writeln_indented("continue"),
+            Stmt::LetPattern { pattern, value, mutable, .. } => {
+                let ind = self.indent_str();
+                let mut_kw = if *mutable { "let mut " } else { "let " };
+                let pat_str = fmt_pattern(pattern);
+                let val_str = self.fmt_expr_string(value);
+                self.writeln(&format!("{}{}{} = {}", ind, mut_kw, pat_str, val_str));
+            }
         }
     }
 
@@ -339,10 +346,15 @@ impl Formatter {
                 for (i, arm) in arms.iter().enumerate() {
                     let arm_ind = self.indent_str();
                     let pat = fmt_pattern(&arm.pattern);
+                    let guard_str = if let Some(g) = &arm.guard {
+                        format!(" if {}", self.fmt_expr_string(g))
+                    } else {
+                        String::new()
+                    };
                     let body = self.fmt_expr_string(&arm.body);
-                    // DSL-Lang match: `pattern -> body`, arms comma-separated
+                    // DSL-Lang match: `pattern [if guard] -> body`, arms comma-separated
                     let trailing = if i + 1 < arms.len() { "," } else { "" };
-                    s.push_str(&format!("{}{} -> {}{}\n", arm_ind, pat, body, trailing));
+                    s.push_str(&format!("{}{}{} -> {}{}\n", arm_ind, pat, guard_str, body, trailing));
                 }
                 self.indent -= 1;
                 s.push_str(&format!("{}}}", ind));
@@ -520,6 +532,12 @@ impl Formatter {
             }
             Stmt::Break(_) => "break".to_string(),
             Stmt::Continue(_) => "continue".to_string(),
+            Stmt::LetPattern { pattern, value, mutable, .. } => {
+                let mut_kw = if *mutable { "let mut " } else { "let " };
+                let pat_str = fmt_pattern(pattern);
+                let val_str = self.fmt_expr_string(value);
+                format!("{}{} = {}", mut_kw, pat_str, val_str)
+            }
         }
     }
 }
@@ -608,6 +626,24 @@ fn fmt_pattern(pat: &Pattern) -> String {
                 let field_strs: Vec<String> = fields.iter().map(fmt_pattern).collect();
                 format!("{}({})", name, field_strs.join(", "))
             }
+        }
+        Pattern::Struct { name, fields, .. } => {
+            if fields.is_empty() {
+                format!("{} {{}}", name)
+            } else {
+                let field_strs: Vec<String> = fields.iter().map(|(fname, sub)| {
+                    if let Pattern::Ident(iname, _) = sub {
+                        if iname == fname {
+                            return fname.clone(); // shorthand
+                        }
+                    }
+                    format!("{}: {}", fname, fmt_pattern(sub))
+                }).collect();
+                format!("{} {{ {} }}", name, field_strs.join(", "))
+            }
+        }
+        Pattern::Or(left, right, _) => {
+            format!("{} | {}", fmt_pattern(left), fmt_pattern(right))
         }
     }
 }

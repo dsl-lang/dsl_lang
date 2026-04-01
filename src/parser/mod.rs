@@ -510,6 +510,19 @@ impl Parser {
         } else {
             false
         };
+        // Check if this is a destructuring let: `let Point { x, y } = expr`
+        // We detect: Identifier followed by `{`
+        let is_struct_destructure = matches!(
+            (&self.peek().kind, &self.peek_at(1).kind),
+            (TokenKind::Identifier(_), TokenKind::LBrace)
+        );
+        if is_struct_destructure {
+            let pattern = self.parse_pattern_atom()?;
+            self.expect(TokenKind::Equal)?;
+            let value = self.parse_expr()?;
+            self.eat_semicolon();
+            return Ok(Stmt::LetPattern { pattern, value: Box::new(value), mutable, span });
+        }
         let name = self.expect_identifier()?;
         let ty = if self.check(&TokenKind::Colon) {
             self.advance();
@@ -944,9 +957,16 @@ impl Parser {
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
             let arm_span = self.current_span();
             let pattern = self.parse_pattern()?;
+            // Optional guard: `if <expr>`
+            let guard = if self.check(&TokenKind::If) {
+                self.advance();
+                Some(self.parse_expr()?)
+            } else {
+                None
+            };
             self.expect(TokenKind::Arrow)?;
             let body = self.parse_expr()?;
-            arms.push(MatchArm { pattern, body, span: arm_span });
+            arms.push(MatchArm { pattern, guard, body, span: arm_span });
             if !self.check(&TokenKind::RBrace) {
                 self.expect(TokenKind::Comma)?;
             }
@@ -956,6 +976,19 @@ impl Parser {
     }
 
     fn parse_pattern(&mut self) -> ParseResult<Pattern> {
+        let pat = self.parse_pattern_atom()?;
+        // Check for or-pattern: `pat | pat | ...`
+        if self.check(&TokenKind::Bar) {
+            let span = pat.span_of();
+            self.advance(); // consume `|`
+            let right = self.parse_pattern()?; // parse rest recursively (right-assoc)
+            Ok(Pattern::Or(Box::new(pat), Box::new(right), span))
+        } else {
+            Ok(pat)
+        }
+    }
+
+    fn parse_pattern_atom(&mut self) -> ParseResult<Pattern> {
         let tok = self.peek();
         match &tok.kind {
             TokenKind::Identifier(name) if name == "_" => {
@@ -996,6 +1029,26 @@ impl Parser {
                     }
                     self.expect(TokenKind::RParen)?;
                     Ok(Pattern::Constructor { name: constructor_name, fields, span })
+                } else if self.check(&TokenKind::LBrace) && constructor_name == name {
+                    // Struct pattern: `Point { x, y }` or `Point { x: px, y: py }`
+                    self.advance(); // consume `{`
+                    let mut fields = Vec::new();
+                    while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
+                        let field_name = self.expect_identifier()?;
+                        let sub_pattern = if self.check(&TokenKind::Colon) {
+                            self.advance(); // consume `:`
+                            self.parse_pattern_atom()?
+                        } else {
+                            // Shorthand: `x` means bind field x to variable x
+                            Pattern::Ident(field_name.clone(), self.current_span())
+                        };
+                        fields.push((field_name, sub_pattern));
+                        if !self.check(&TokenKind::RBrace) {
+                            self.expect(TokenKind::Comma)?;
+                        }
+                    }
+                    self.expect(TokenKind::RBrace)?;
+                    Ok(Pattern::Struct { name, fields, span })
                 } else if constructor_name != name {
                     // Qualified path with no fields: Shape::None etc.
                     Ok(Pattern::Constructor { name: constructor_name, fields: vec![], span })
@@ -1181,6 +1234,11 @@ impl Parser {
 
     fn peek(&self) -> &Token {
         &self.tokens[self.pos]
+    }
+
+    fn peek_at(&self, offset: usize) -> &Token {
+        let idx = (self.pos + offset).min(self.tokens.len() - 1);
+        &self.tokens[idx]
     }
 
     fn peek_kind(&self) -> &TokenKind {

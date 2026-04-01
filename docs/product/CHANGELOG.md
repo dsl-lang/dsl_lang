@@ -7,6 +7,29 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.9.0] — 2026-04-01 — Pattern Matching Polish
+
+### Added
+- **Struct patterns in `match`:** `match p { Point { x, y } -> x + y }` — destructure struct fields directly in a match arm. Field shorthand (`{ x }`) binds `x` to the field value; explicit rename (`{ x: px }`) binds to a new name.
+- **Guard clauses:** `match n { x if x > 0 -> "pos", _ -> "other" }` — an optional `if <expr>` between pattern and `->`. Guards are evaluated after the pattern matches; if the guard is false the arm is skipped and matching continues.
+- **Or-patterns:** `match x { 1 | 2 | 3 -> "small", _ -> "big" }` — multiple patterns separated by `|` in a single arm. Right-associative; can be nested (`1 | 3 | 5 | 7`).
+- **Struct destructuring `let`:** `let Point { x, y } = p` — bind struct fields to local variables without a full `match`. Detected by the parser via `Identifier {` lookahead.
+- **Exhaustiveness heuristic:** the semantic analysis pass emits a compile-time warning (to stderr) when a `match` has no unconditional catch-all arm (`_` or bare identifier without a guard).
+
+### Changed
+- `MatchArm` now has an optional `guard: Option<Expr>` field (breaking change to AST consumers).
+- `Pattern` enum has two new variants: `Struct` and `Or` (all match arms in sema/codegen/fmt/lint updated).
+- `Stmt` enum has a new `LetPattern` variant.
+- Formatter renders guard clauses (`if <expr>`) and struct/or patterns correctly.
+- Linter and type inferencer handle all new pattern and statement variants without panicking.
+
+### Test count
+- Interpreter suite: 464 → 484 (+20)
+- Total: 471 → 491 (+20)
+- New v1.9.0 tests: 20 in `tests_v1_9_0`
+
+---
+
 ## [1.8.0] — 2026-04-01 — Generic Type Parameters, Trait Bounds, @derive, Associated Types
 
 ### Added

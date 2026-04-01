@@ -680,6 +680,11 @@ impl Analyzer {
                     });
                 }
             }
+
+            Stmt::LetPattern { pattern, value, mutable, .. } => {
+                self.analyze_expr(value);
+                self.bind_pattern_names_mut(pattern, *mutable);
+            }
         }
     }
 
@@ -729,11 +734,25 @@ impl Analyzer {
                 }
             }
 
-            Expr::Match { expr, arms, .. } => {
+            Expr::Match { expr, arms, span } => {
                 self.analyze_expr(expr);
+                let has_catch_all = arms.iter().any(|arm| {
+                    matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Ident(_, _))
+                        && arm.guard.is_none()
+                });
+                if !has_catch_all {
+                    // Emit warning as a non-fatal note (printed to stderr)
+                    eprintln!(
+                        "warning at {}:{}: match may not be exhaustive — add a wildcard `_` arm",
+                        span.line, span.col
+                    );
+                }
                 for arm in arms {
                     self.push_scope();
                     self.bind_pattern_names(&arm.pattern);
+                    if let Some(guard) = &arm.guard {
+                        self.analyze_expr(guard);
+                    }
                     self.analyze_expr(&arm.body);
                     self.pop_scope();
                 }
@@ -921,17 +940,31 @@ impl Analyzer {
     }
 
     fn bind_pattern_names(&mut self, pattern: &Pattern) {
+        self.bind_pattern_names_mut(pattern, false);
+    }
+
+    fn bind_pattern_names_mut(&mut self, pattern: &Pattern, mutable: bool) {
         match pattern {
             Pattern::Ident(name, _) => {
                 self.define(name.clone(), Symbol {
-                    mutable: false,
+                    mutable,
                     kind: SymbolKind::Variable,
                 });
             }
             Pattern::Constructor { fields, .. } => {
                 for p in fields {
-                    self.bind_pattern_names(p);
+                    self.bind_pattern_names_mut(p, mutable);
                 }
+            }
+            Pattern::Struct { fields, .. } => {
+                for (_, sub_pat) in fields {
+                    self.bind_pattern_names_mut(sub_pat, mutable);
+                }
+            }
+            Pattern::Or(left, right, _) => {
+                // For or-patterns, bind from both sides (they should bind the same names)
+                self.bind_pattern_names_mut(left, mutable);
+                self.bind_pattern_names_mut(right, mutable);
             }
             Pattern::Wildcard(_) | Pattern::Literal(_) => {}
         }

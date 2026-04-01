@@ -272,6 +272,69 @@ let result = match value {
 
 Match arms use `->` (not `=>`). Arms are separated by commas.
 
+### 5.1 Guard Clauses
+
+An optional `if <expr>` guard can follow a pattern. The arm only matches if the pattern matches AND the guard evaluates to `true`:
+
+```
+match n {
+    x if x > 0 -> "positive",
+    x if x < 0 -> "negative",
+    _ -> "zero",
+}
+```
+
+### 5.2 Or-Patterns
+
+Multiple patterns can be combined with `|`. The arm matches if any sub-pattern matches:
+
+```
+match n {
+    1 | 2 | 3 -> "small",
+    _ -> "other",
+}
+```
+
+Or-patterns are right-associative and can be nested: `1 | 3 | 5 | 7`.
+
+### 5.3 Struct Patterns
+
+Struct fields can be destructured directly in a pattern:
+
+```
+struct Point { x: int, y: int }
+
+match p {
+    Point { x, y } -> x + y,          # shorthand: binds x, y
+}
+
+match p {
+    Point { x: px, y: py } -> px,     # rename: binds px, py
+}
+```
+
+### 5.4 Struct Destructuring `let`
+
+Struct fields can be bound with a destructuring `let` statement:
+
+```
+struct Rect { width: int, height: int }
+let r = Rect { width: 8, height: 5 }
+let Rect { width, height } = r
+show(width * height)    # 40
+```
+
+### 5.5 Exhaustiveness Warning
+
+The compiler emits a warning (to stderr) when a `match` has no unconditional catch-all arm. Add `_ -> ...` or a bare variable arm to suppress it:
+
+```
+match x {
+    1 -> "one",
+    _ -> "other",    # satisfies exhaustiveness check
+}
+```
+
 ---
 
 ## 6. Data Types

@@ -178,6 +178,13 @@ pub enum Stmt {
     },
     Break(Span),
     Continue(Span),
+    /// Destructuring let: `let Point { x, y } = p`
+    LetPattern {
+        pattern: Pattern,
+        value: Box<Expr>,
+        mutable: bool,
+        span: Span,
+    },
 }
 
 // ─── Expressions ────────────────────────────────────────────────────────
@@ -373,6 +380,7 @@ pub enum UnaryOp {
 #[derive(Debug, Clone)]
 pub struct MatchArm {
     pub pattern: Pattern,
+    pub guard: Option<Expr>,   // optional `if <expr>` guard clause
     pub body: Expr,
     #[allow(dead_code)]
     pub span: Span,
@@ -389,4 +397,54 @@ pub enum Pattern {
         fields: Vec<Pattern>,
         span: Span,
     },
+    /// Struct pattern: `Point { x, y }` or `Point { x: px, y: py }`
+    /// Each field is (field_name, sub_pattern)
+    Struct {
+        name: String,
+        fields: Vec<(String, Pattern)>,
+        span: Span,
+    },
+    /// Or pattern: `1 | 2 | 3`
+    Or(Box<Pattern>, Box<Pattern>, Span),
+}
+
+impl Pattern {
+    /// Return a representative span for this pattern (used for or-pattern wrapping).
+    pub fn span_of(&self) -> Span {
+        match self {
+            Pattern::Wildcard(s) => s.clone(),
+            Pattern::Ident(_, s) => s.clone(),
+            Pattern::Literal(expr) => expr_span(expr),
+            Pattern::Constructor { span, .. } => span.clone(),
+            Pattern::Struct { span, .. } => span.clone(),
+            Pattern::Or(_, _, s) => s.clone(),
+        }
+    }
+}
+
+/// Extract a span from an expression (best-effort).
+pub fn expr_span(expr: &Expr) -> Span {
+    match expr {
+        Expr::IntLiteral(_, s) | Expr::FloatLiteral(_, s) | Expr::BoolLiteral(_, s) => s.clone(),
+        Expr::StringLiteral(_, s) => s.clone(),
+        Expr::Ident(_, s) => s.clone(),
+        Expr::Binary { span, .. } | Expr::Unary { span, .. } => span.clone(),
+        Expr::Call { span, .. } => span.clone(),
+        Expr::If { span, .. } => span.clone(),
+        Expr::Match { span, .. } => span.clone(),
+        Expr::Lambda { span, .. } => span.clone(),
+        Expr::Index { span, .. } => span.clone(),
+        Expr::FieldAccess { span, .. } => span.clone(),
+        Expr::MethodCall { span, .. } => span.clone(),
+        Expr::StructLiteral { span, .. } => span.clone(),
+        Expr::EnumVariant { span, .. } => span.clone(),
+        Expr::Array(_, s) => s.clone(),
+        Expr::Assign { span, .. } => span.clone(),
+        Expr::Pipeline { span, .. } => span.clone(),
+        Expr::StringInterpolation { span, .. } => span.clone(),
+        Expr::Try { span, .. } => span.clone(),
+        Expr::Grad { span, .. } => span.clone(),
+        Expr::TensorIndex { span, .. } => span.clone(),
+        Expr::Block(b) => b.span.clone(),
+    }
 }
