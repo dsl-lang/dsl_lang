@@ -105,6 +105,7 @@ impl Formatter {
                 crate::ast::Annotation::Gpu => "@gpu".to_string(),
                 crate::ast::Annotation::Simd => "@simd".to_string(),
                 crate::ast::Annotation::SimdWidth(w) => format!("@simd(width={})", w),
+                crate::ast::Annotation::Derive(traits) => format!("@derive({})", traits.join(", ")),
                 crate::ast::Annotation::Unknown(s) => format!("@{}", s),
             };
             self.writeln(&format!("{}{}", ind, ann_str));

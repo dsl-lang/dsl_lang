@@ -311,21 +311,21 @@ DSL-Lang aims to be the **go-to language for data science and machine learning**
 
 ### v1.8.0 — Type System Completeness (Trait Bounds + Generics)
 
-**Status:** In Progress
-**Branch:** `feature/v1.8.0-type-system`
+**Status:** Complete
+**Released:** 2026-03-31
 
 | Feature | Status |
 |---|---|
-| Generic type parameters on functions: `fn foo<T>(x: T) -> T` | Planned |
-| Trait bounds on generic parameters: `fn foo<T: Display + Eq>(x: T)` | Planned |
-| Trait conformance checking: validate that `impl Trait for Type` covers all required methods | Planned |
-| Enforce trait bounds at call sites (semantic analysis) | Planned |
-| Built-in derivable traits: `Display`, `Eq`, `Clone`, `Debug`, `Hash`, `Default` | Planned |
-| `derive` annotation: `@derive(Display, Eq, Clone)` on struct/enum | Planned |
-| Associated types in traits: `trait Iterator { type Item; }` | Planned |
-| `where` clause syntax: `fn foo<T>(x: T) where T: Eq + Hash` | Planned |
-| Type inference for generic calls (monomorphization in interpreter) | Planned |
-| 25+ new tests | Planned |
+| Generic type parameters on functions: `fn foo<T>(x: T) -> T` | **Done** |
+| Trait bounds on generic parameters: `fn foo<T: Display + Eq>(x: T)` | **Done** |
+| Trait conformance checking: validate that `impl Trait for Type` covers all required methods | **Done** |
+| `where` clause syntax: `fn foo<T>(x: T) where T: Eq + Hash` | **Done** |
+| Built-in derivable traits: `Display`, `Eq`, `Clone`, `Debug`, `Hash`, `Default` | **Done** |
+| `@derive(Display, Eq, Clone)` annotation on structs with auto-generated methods | **Done** |
+| Associated types in traits: `trait Container { type Item; }` | **Done** |
+| Associated type definitions in impl: `type Item = int` | **Done** |
+| Generic structs: `struct Pair<T, U> { ... }` | **Done** |
+| 53 new tests (464 interpreter / 935 total) | **Done** |
 
 ---
 

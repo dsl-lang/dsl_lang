@@ -4,27 +4,57 @@ This file records architectural and language design decisions with rationale. Ne
 
 ---
 
-## 2026-03-31: v1.8.0 — Type System Completeness (Trait Bounds + Generics)
+## 2026-04-01: v1.8.0 — Generic Type Parameters, Trait Bounds, @derive, Associated Types, where Clauses
 
-**Decision:** Implement proper generic type parameters, trait bounds, trait conformance checking, `derive` annotations, associated types, and `where` clauses. This is the remaining major gap in the type system that was deferred since v0.2.0 and marked "Planned" in the v1.3.0 roadmap entry.
+**Decision:** Implement proper generic type parameters, trait bounds, trait conformance checking, `@derive` annotations, associated types, and `where` clauses.
 
-**Rationale:** DSL-Lang already parses trait declarations and impl blocks, but they are entirely unenforced. The trait system is the mechanism that enables writing generic DS/ML abstractions (e.g., `fn train<M: Model + Differentiable>(model: M, data: Dataset)`) — essential for a production-quality language. Without it, users cannot write reusable algorithms parameterized on behavior.
+**Rationale:** DSL-Lang already parses trait declarations and impl blocks, but they were entirely unenforced. The trait system enables writing generic DS/ML abstractions (e.g., `fn train<M: Model>(model: M)`) — essential for a production-quality language.
+
+**Implemented:**
+
+1. **AST** (`src/ast/mod.rs`):
+   - New `TraitBound { type_param, traits }` struct
+   - New `GenericParams { params, bounds }` struct
+   - `FnDecl`: added `generic_params: Option<GenericParams>` and `where_clause: Vec<TraitBound>`
+   - `StructDecl`: added `generic_params: Option<GenericParams>` and `derive_traits: Vec<String>`
+   - `TraitDecl`: added `associated_types: Vec<String>` (from `type Item;` declarations)
+   - `ImplBlock`: added `associated_type_defs: Vec<(String, TypeAnnotation)>` (from `type Item = int`)
+   - `Annotation`: added `Derive(Vec<String>)` variant for `@derive(Display, Eq)`
+
+2. **Parser** (`src/parser/mod.rs`):
+   - `parse_generic_params()`: handles `<T>`, `<T: Bound1 + Bound2, U>`
+   - `parse_where_clause()`: handles `where T: Bound1 + Bound2`
+   - `parse_annotations()`: handles `@derive(Trait1, Trait2)`
+   - `parse_fn_decl_with_annotations()`: optional generic params + where clause
+   - `parse_struct_decl_with_annotations()`: optional generic params + extract derives
+   - `parse_trait_decl()`: handles `type Item;` associated type declarations
+   - `parse_impl_block()`: handles `type Item = int` associated type definitions
+
+3. **Sema** (`src/sema/mod.rs`):
+   - `Analyzer` now tracks `trait_methods: HashMap<String, Vec<String>>` and `impl_traits: HashMap<String, Vec<String>>`
+   - `Item::Trait`: stores required method names
+   - `Item::Impl`: checks conformance — emits error for each missing method
+   - `Item::Struct`: validates `@derive` trait names against `BUILTIN_DERIVABLE` list + user-defined traits
+   - `analyze_fn_decl`: `@derive` is silently accepted (struct-only annotation)
+
+4. **Interpreter** (`src/codegen/mod.rs`):
+   - `Interpreter` now has `struct_traits` and `derived_display` fields
+   - `Item::Struct`: processes `@derive` — stores derived traits and Display field order
+   - Method dispatch: checks `struct_traits` when no user-defined method found:
+     - `Display`/`Debug`: `to_string()`, `display()`, `debug()` → formatted string
+     - `Clone`: `clone()` → deep copy (Value is Clone)
+     - `Eq`/`PartialEq`: `eq(other)` → bool comparison
+     - `Default`: `default()` → zero-value struct
+   - Generic functions work via duck typing (runtime, no monomorphization needed for interpreter)
 
 **Key design decisions:**
+- No `dyn Trait` / vtables — dynamic dispatch deferred to later phase
+- `@derive` uses `@` (consistent with `@gpu`, `@simd`)
+- Associated types are stored but type inference doesn't enforce them yet (follow-on)
+- Generics in interpreter work via duck typing (type params erased at runtime)
+- LLVM monomorphization is a future phase
 
-- **No `dyn Trait` / vtables in this phase** — dynamic dispatch adds significant complexity. v1.8.0 targets static (monomorphic) generics with trait bound validation. Trait objects are deferred to a later phase.
-- **`@derive` annotation** (not `#[derive]`) — DSL-Lang uses `@` for all annotations (`@gpu`, `@simd`). Keeping the convention is more important than Rust-style familiarity.
-- **Associated types via `type Item = T` in impl** — simpler than full HKT; covers the `Iterator` pattern needed for DS pipelines.
-- **`where` clause** uses the reserved `where` keyword (already in lexer) — matches the expectation of any developer familiar with Rust or Swift.
-- **Monomorphization in interpreter** — each generic call is specialized at the call site by substituting concrete type arguments. LLVM monomorphization is a follow-up.
-
-**Implementation plan:**
-1. AST: add `GenericParam`, `TraitBound`, `WhereClause` nodes; update `FnDecl` and `StructDecl`
-2. Lexer/Parser: parse `<T: Bound>` and `where T: Bound1 + Bound2` syntax
-3. Sema: enforce trait conformance in impl blocks; validate bounds at call sites
-4. Type inference: track bound constraints; unify with HM; propagate through generic calls
-5. Interpreter: monomorphize generic function calls
-6. Built-in derivable traits: `Display`, `Eq`, `Clone`, `Debug`, `Hash`, `Default`
+**Test count:** 411 → 464 (interpreter suite); 48 new v1.8.0 tests added across 3 modules
 
 ---
 

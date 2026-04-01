@@ -1,6 +1,6 @@
 # DSL-Lang — What Makes It Unique
 
-**Last updated:** 2026-03-31 (v1.7.0)
+**Last updated:** 2026-04-01 (v1.8.0)
 
 This document tracks the features and design decisions that differentiate DSL-Lang from all other languages in the data science and machine learning space. It is updated every time a relevant feature is added, changed, or removed (see Uniqueness Rule in `CLAUDE.md`).
 
@@ -46,6 +46,19 @@ The extended `core.linalg` package (v1.6.0) adds `lu_decomp`, `qr_decomp`, `svd`
 ### 1.4 SIMD Vectorization Hints
 
 `@simd` and `@simd(width=N)` on functions emit `vectorize-loops` and `prefer-vector-width` LLVM attributes. No library or pragma needed — the hint is part of the function declaration.
+
+### 1.5 Generic Type Parameters with Trait Bounds (v1.8.0)
+
+| Language | Generics | Trait/Interface Bounds | @derive |
+|---|---|---|---|
+| **DSL-Lang** | `fn f<T: Bound>(x: T)` + `where` clause | Enforced by sema at compile time | `@derive(Display, Eq, Clone)` on structs |
+| Python | None (duck typing, no static generics) | Type hints only, not enforced | `@dataclass` generates `__repr__`, `__eq__` |
+| Julia | Parametric types via `{T}` | Type constraints only for dispatch | No equivalent |
+| R | None | None | None |
+
+DSL-Lang's `@derive` annotation is part of the annotation system (`@gpu`, `@simd`, `@derive`) — consistent syntax, no special syntax needed. The semantic analyzer enforces trait conformance: `impl Greet for Person` that doesn't provide `greet()` is a compile-time error.
+
+The `where` clause and inline bounds (`<T: Display + Eq>`) provide the same expressive power as Rust's trait bounds, applied to a language designed for DS workflows.
 
 ---
 

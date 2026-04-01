@@ -7,17 +7,34 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
-## [Unreleased] — v1.8.0 Type System Completeness (Trait Bounds + Generics)
+## [1.8.0] — 2026-04-01 — Generic Type Parameters, Trait Bounds, @derive, Associated Types
 
 ### Added
-- Generic type parameters on functions: `fn identity<T>(x: T) -> T`
-- Trait bounds on generic parameters: `fn max_of<T: Ord>(a: T, b: T) -> T`
-- `where` clause syntax: `fn foo<T>(x: T) where T: Eq + Hash`
-- Trait conformance checking: `impl Trait for Type` validated against trait method signatures
-- Built-in derivable traits: `Display`, `Eq`, `Clone`, `Debug`, `Hash`, `Default`
-- `@derive(Display, Eq, Clone)` annotation on struct/enum declarations
-- Associated types in traits: `trait Iterator { type Item; fn next(self) -> Option<Self::Item> }`
-- Monomorphization of generic function calls in the interpreter
+- **Generic type parameters on functions:** `fn identity<T>(x: T) -> T` — single and multiple type params
+- **Trait bounds on generic parameters:** `fn max_of<T: Ord>(a: T, b: T) -> T` — inline bounds with `+` for multiple
+- **`where` clause syntax:** `fn foo<T>(x: T) where T: Eq + Hash` — equivalent to inline bounds, used for readability
+- **Generic structs:** `struct Pair<T, U> { first: int, second: int }` — type params on struct declarations
+- **Trait conformance checking:** `impl Trait for Type` is now validated against the trait's declared method signatures — missing methods produce a `SemaError` with the method name
+- **`@derive` annotation on structs:** `@derive(Display, Eq, Clone)` — auto-generates methods at runtime
+  - `Display`/`Debug` → `to_string()`, `display()`, `debug()` methods returning `"StructName { field: val, ... }"`
+  - `Clone` → `clone()` method returning a deep copy of the struct
+  - `Eq`/`PartialEq` → `eq(other)` method returning bool (field-by-field comparison)
+  - `Default` → `default()` method returning zero-initialized struct
+  - Unknown derive traits produce a `SemaError` during semantic analysis
+- **Associated types in traits:** `trait Container { type Item; fn get(self) -> int }` — `type Name;` declarations parsed and stored
+- **Associated type definitions in impl:** `impl Trait for Type { type Item = int; ... }` — `type Name = Type` parsed
+- **`impl_traits` tracking in sema analyzer:** `Analyzer::impl_traits` maps struct names to implemented trait names
+- **Built-in derivable traits (no declaration required):** `Display`, `Eq`, `Clone`, `Debug`, `Hash`, `Default`, `PartialEq`, `PartialOrd`, `Ord`, `Copy`
+
+### Changed
+- `sema::Analyzer` struct now has public fields `trait_methods` and `impl_traits` for introspection
+- `@derive` on a function annotation is silently accepted (struct-only intent, no sema error)
+- Formatter now renders `@derive(...)` annotations correctly in pretty-printed output
+
+### Test count
+- Interpreter suite: 411 → 464 (+53)
+- Types suite: 418 → 471 (+53 including parallel additions)
+- New v1.8.0 tests: 27 interpreter + 11 sema + 10 parser = 48 new tests total
 
 ---
 
