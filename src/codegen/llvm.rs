@@ -3019,7 +3019,7 @@ impl<'ctx> Compiler<'ctx> {
             cpu.to_str().unwrap_or("generic"),
             features.to_str().unwrap_or(""),
             OptimizationLevel::Aggressive, // O3
-            RelocMode::Default,
+            RelocMode::PIC, // Required for PIE executables on Linux (Ubuntu 22.04+)
             CodeModel::Default,
         ).ok_or_else(|| cg_err("failed to create target machine"))?;
 
@@ -3041,7 +3041,7 @@ impl<'ctx> Compiler<'ctx> {
             cpu.to_str().unwrap_or("generic"),
             features.to_str().unwrap_or(""),
             OptimizationLevel::Aggressive, // O3
-            RelocMode::Default,
+            RelocMode::PIC, // Required for PIE executables on Linux (Ubuntu 22.04+)
             CodeModel::Default,
         ).unwrap();
 

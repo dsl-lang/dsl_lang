@@ -43,6 +43,8 @@ fn main() {
         } else if cfg!(target_os = "linux") {
             println!("cargo:rustc-link-search=/usr/lib/llvm-21/lib"); // apt (Ubuntu/Debian)
             println!("cargo:rustc-link-search=/usr/lib64/llvm21/lib"); // dnf (Fedora/RHEL)
+            println!("cargo:rustc-link-search=/usr/lib/x86_64-linux-gnu"); // Ubuntu multiarch (zlib, zstd)
+            println!("cargo:rustc-link-search=/usr/lib/aarch64-linux-gnu"); // Ubuntu arm64 multiarch
             println!("cargo:rustc-link-search=/usr/lib");
             println!("cargo:rustc-link-search=/usr/local/lib");
         }
