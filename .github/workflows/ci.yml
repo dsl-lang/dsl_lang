@@ -94,13 +94,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          # Download LLVM 18.1.8 pre-built for Windows from official GitHub releases
-          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/LLVM-18.1.8-Windows-X64.exe"
-          $installer = "$env:TEMP\llvm-18-setup.exe"
-          Write-Host "Downloading LLVM 18.1.8..."
-          Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
-          Write-Host "Installing LLVM 18.1.8..."
-          Start-Process -FilePath $installer -ArgumentList "/S", "/D=C:\llvm18" -Wait
+          # Use winget to install LLVM 18 (available on all windows-latest runners)
+          # Uninstall the pre-installed LLVM 20 first, then install 18
+          winget uninstall --id LLVM.LLVM --silent --accept-source-agreements 2>$null; $true
+          winget install --id LLVM.LLVM --version 18.1.8 --silent --accept-package-agreements --accept-source-agreements --override "/S /D=C:\llvm18"
           $llvmPath = "C:\llvm18"
           echo "LLVM_SYS_180_PREFIX=$llvmPath" >> $env:GITHUB_ENV
           echo "LLVM_SYS_180_PREFER_STATIC=1" >> $env:GITHUB_ENV
