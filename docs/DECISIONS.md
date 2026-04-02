@@ -4,6 +4,52 @@ This file records architectural and language design decisions with rationale. Ne
 
 ---
 
+## 2026-04-02: Upgrade inkwell and LLVM backend from 18 to 21
+
+**Decision:** Update the LLVM codegen backend from inkwell 0.5 / LLVM 18 to inkwell 0.8 / LLVM 21.
+
+**Rationale:** LLVM 22.1.2 is the latest stable LLVM release, but inkwell (the Rust LLVM bindings) does not yet support it — inkwell 0.8.0 tops out at LLVM 21. LLVM 21 is the highest version we can target today without forking inkwell. Upgrading keeps the compiler on a supported LLVM release and avoids bitrot against an end-of-life LLVM version.
+
+**What changed:**
+- `Cargo.toml`: `inkwell` `0.5` → `0.8`, feature flag `llvm18-0` → `llvm21-1`, `llvm-sys` `180` → `211`
+- `src/codegen/llvm.rs`: 23 call sites updated — `try_as_basic_value().left()` → `try_as_basic_value().basic()` (inkwell 0.7.0 replaced the `either` crate dependency with purpose-built enums; `Either::left()` → `ValueKind::basic()`)
+- `.github/workflows/release.yml`: LLVM install steps updated to LLVM 21.1.2 on Linux (apt), macOS (brew), and Windows (direct LLVM installer download); env vars renamed from `LLVM_SYS_180_*` to `LLVM_SYS_211_*`
+- `docs/product/GETTING_STARTED.md`: build instructions updated for LLVM 21 prefix env var
+
+**All 491 tests pass.**
+
+---
+
+## 2026-04-02: License changed to AGPL-3.0-only (dual license model)
+
+**Decision:** Replace `MIT OR Apache-2.0` with `AGPL-3.0-only` and adopt a dual-license model: AGPL-3.0 for open source use, commercial license for proprietary/SaaS use.
+
+**Rationale:** India does not grant software patents (Section 3(k) of the Indian Patents Act). Copyright is the strongest available IP protection. MIT/Apache allowed any company to take the code, build a commercial product, and never pay. AGPL-3.0 requires anyone who deploys DSL-Lang as a service or embeds it in proprietary software to either release their source code under AGPL or purchase a commercial license. This creates a clear revenue path while keeping the language free for the open source and academic community.
+
+**What changed:**
+- `Cargo.toml`: `license = "AGPL-3.0-only"`
+- `LICENSE`: full AGPL-3.0 text (fetched from gnu.org)
+- `LICENSE-COMMERCIAL.md`: commercial licensing terms and contact info
+- `NOTICE`: copyright notice with dual-license summary
+- `src/main.rs`, `src/lib.rs`: SPDX copyright headers added
+
+---
+
+## 2026-04-02: Installer polish — `dsl` short alias + Windows PowerShell one-liner
+
+**Decision:** Add a `dsl` short alias (symlink on Unix, `.exe` copy on Windows) alongside `dsl-lang` in all distribution channels (bash install script, PowerShell install script, NSIS installer, release `.tar.gz`/`.zip` packages).
+
+**Rationale:** Users who just installed the language should be able to type `dsl script.dsl`, not `dsl-lang script.dsl`. The extra 5 characters are friction, especially for DS users who frequently run short scripts. Keeping `dsl-lang` as the canonical name avoids any naming conflicts while `dsl` provides the ergonomic default. On Unix it is a symlink (no wasted disk space); on Windows it is a copy (symlinks require admin rights on many systems).
+
+**What changed:**
+- `install/install.sh`: creates `$BIN_DIR/dsl` symlink pointing to `dsl-lang` after extraction
+- `install/install.ps1`: copies `dsl-lang.exe` → `dsl.exe` in the install bin directory
+- `installer/windows/setup.nsi`: `CopyFiles` `dsl-lang.exe` → `dsl.exe` at install time; `Delete` it at uninstall time
+- `.github/workflows/release.yml`: Unix packages include `dsl` symlink in the `.tar.gz`; Windows packages include `dsl.exe` copy in the `.zip`
+- `docs/product/GETTING_STARTED.md`: all examples updated to use `dsl` as the primary invocation
+
+---
+
 ## 2026-04-02: v2.0.0 — DAP Debugger (Debug Adapter Protocol)
 
 **Decision:** Implement a full Debug Adapter Protocol server (`src/dap/mod.rs`) with a debug hook wired into the tree-walking interpreter.

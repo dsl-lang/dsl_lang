@@ -9,7 +9,7 @@ edition = "2021"
 description = "A programming language for Data Science and Machine Learning"
 homepage = "https://github.com/YOUR_ORG/dsl-lang"
 repository = "https://github.com/YOUR_ORG/dsl-lang"
-license = "MIT OR Apache-2.0"
+license = "AGPL-3.0-only"
 keywords = ["language", "compiler", "data-science", "machine-learning", "llvm"]
 categories = ["compilers", "science"]
 
@@ -23,13 +23,13 @@ path = "src/lib.rs"
 
 # ── Feature flags ────────────────────────────────────────────────────────────
 # Default (no features): REPL, interpreter, formatter, linter, LSP, pkg — no LLVM needed.
-# --features llvm: enables --compile and --emit-ir (requires LLVM 18 installed).
+# --features llvm: enables --compile and --emit-ir (requires LLVM 21 installed).
 [features]
 default = []
 llvm = ["dep:inkwell"]
 
 [dependencies]
-inkwell = { version = "0.5", features = ["llvm18-0"], optional = true }
+inkwell = { version = "0.8", features = ["llvm21-1"], optional = true }
 csv = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

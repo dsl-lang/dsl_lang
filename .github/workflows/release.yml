@@ -73,37 +73,38 @@ jobs:
         if: matrix.cross == true
         run: cargo install cross --git https://github.com/cross-rs/cross
 
-      # ── LLVM 18 (full builds only) ────────────────────────────────────────
-      - name: Install LLVM 18 (Linux, full)
+      # ── LLVM 21 (full builds only) ────────────────────────────────────────
+      - name: Install LLVM 21 (Linux, full)
         if: matrix.variant == 'full' && runner.os == 'Linux'
         run: |
-          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 18
-          echo "LLVM_SYS_180_PREFIX=/usr/lib/llvm-18" >> $GITHUB_ENV
-          echo "LLVM_SYS_180_PREFER_STATIC=1" >> $GITHUB_ENV
+          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 21
+          echo "LLVM_SYS_211_PREFIX=/usr/lib/llvm-21" >> $GITHUB_ENV
+          echo "LLVM_SYS_211_PREFER_STATIC=1" >> $GITHUB_ENV
 
-      - name: Install LLVM 18 (macOS, full)
+      - name: Install LLVM 21 (macOS, full)
         if: matrix.variant == 'full' && runner.os == 'macOS'
         run: |
-          brew install llvm@18
-          LLVM_PREFIX="$(brew --prefix llvm@18)"
-          echo "LLVM_SYS_180_PREFIX=${LLVM_PREFIX}" >> $GITHUB_ENV
+          brew install llvm@21
+          LLVM_PREFIX="$(brew --prefix llvm@21)"
+          echo "LLVM_SYS_211_PREFIX=${LLVM_PREFIX}" >> $GITHUB_ENV
           echo "LIBRARY_PATH=${LLVM_PREFIX}/lib" >> $GITHUB_ENV
-          echo "LLVM_SYS_180_PREFER_STATIC=1" >> $GITHUB_ENV
+          echo "LLVM_SYS_211_PREFER_STATIC=1" >> $GITHUB_ENV
 
-      - name: Install LLVM 18 (Windows, full)
+      - name: Install LLVM 21 (Windows, full)
         if: matrix.variant == 'full' && runner.os == 'Windows'
-        id: install-llvm-windows
-        uses: KyleMayes/install-llvm-action@v2
-        with:
-          version: "18"
-
-      - name: Set LLVM prefix (Windows, full)
-        if: matrix.variant == 'full' && runner.os == 'Windows'
+        shell: pwsh
         run: |
-          $llvmPath = "${{ steps.install-llvm-windows.outputs.llvm-path }}"
-          echo "LLVM_SYS_180_PREFIX=$llvmPath" >> $env:GITHUB_ENV
-          echo "$llvmPath\bin" >> $env:GITHUB_PATH
-          echo "LLVM_SYS_180_PREFER_STATIC=1" >> $env:GITHUB_ENV
+          $url      = "https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.2/LLVM-21.1.2-win64.exe"
+          $installer = "$env:TEMP\LLVM-21.1.2-win64.exe"
+          Write-Host "Downloading LLVM 21.1.2..."
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
+          Write-Host "Installing LLVM 21.1.2..."
+          Start-Process -FilePath $installer -ArgumentList "/S", "/D=C:\LLVM" -Wait
+          $llvmPath = "C:\LLVM"
+          echo "LLVM_SYS_211_PREFIX=$llvmPath"      >> $env:GITHUB_ENV
+          echo "$llvmPath\bin"                       >> $env:GITHUB_PATH
+          echo "LLVM_SYS_211_PREFER_STATIC=1"        >> $env:GITHUB_ENV
 
       # ── Build ─────────────────────────────────────────────────────────────
       - name: Build (base — no LLVM)
@@ -131,6 +132,8 @@ jobs:
           cp "target/${{ matrix.target }}/release/dsl-lang"   "${DIR}/bin/"
           cp "target/${{ matrix.target }}/release/dsl-pkg"    "${DIR}/bin/" || true
           cp "target/${{ matrix.target }}/release/dsl-jupyter" "${DIR}/bin/" || true
+          # 'dsl' symlink — short alias so users can type 'dsl script.dsl'
+          ln -s dsl-lang "${DIR}/bin/dsl"
           [ -f LICENSE-MIT ]   && cp LICENSE-MIT   "${DIR}/"
           [ -f LICENSE-APACHE ] && cp LICENSE-APACHE "${DIR}/"
           tar -czf "${DIR}.tar.gz" "${DIR}"
@@ -165,6 +168,8 @@ jobs:
           New-Item -ItemType Directory -Path "$DIR/bin" -Force | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/dsl-lang.exe" "$DIR/bin/"
           Copy-Item "target/${{ matrix.target }}/release/dsl-pkg.exe"  "$DIR/bin/" -ErrorAction SilentlyContinue
+          # 'dsl.exe' — short alias so users can type 'dsl script.dsl'
+          Copy-Item "$DIR/bin/dsl-lang.exe" "$DIR/bin/dsl.exe"
           Compress-Archive -Path $DIR -DestinationPath "${DIR}.zip"
           echo "ASSET=${DIR}.zip" | Out-File -Append $env:GITHUB_ENV
 

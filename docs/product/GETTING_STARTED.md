@@ -1,7 +1,7 @@
 # Getting Started with DSL-Lang
 
-**Version:** 1.0.0
-**Last updated:** 2026-03-26
+**Version:** 2.0.3
+**Last updated:** 2026-04-02
 
 ---
 
@@ -31,31 +31,35 @@ curl -fsSL https://raw.githubusercontent.com/YOUR_ORG/dsl-lang/main/install/inst
 Restart your terminal, then:
 
 ```bash
-dsl-lang --version   # → dsl-lang 1.0.0
-dsl-lang             # start the REPL
+dsl --version   # → dsl-lang 2.0.0
+dsl             # start the REPL
+dsl script.dsl  # run a file
+# 'dsl-lang' also works (full name)
 ```
 
 > **Want native compilation too?**
 > ```bash
-> DSL_LANG_FULL=1 curl -fsSL https://raw.githubusercontent.com/YOUR_ORG/dsl-lang/main/install/install.sh | sh
+> DSL_LANG_FULL=1 curl -fsSL https://raw.githubusercontent.com/samantsagar/dsl_language/main/install/install.sh | sh
 > ```
 
 ---
 
 ### Option B — Windows installer
 
-Download `dsl-lang-v1.0.0-windows-x64-setup.exe` from the [Releases page](https://github.com/YOUR_ORG/dsl-lang/releases), run it, and follow the wizard.
+Download `dsl-lang-v2.0.0-windows-x64-setup.exe` from the [Releases page](https://github.com/samantsagar/dsl_language/releases), run it, and follow the wizard.
 
-The installer adds `dsl-lang` to your system PATH automatically. Open a **new** terminal window and run:
+The installer adds both `dsl` and `dsl-lang` to your system PATH automatically. Open a **new** terminal window and run:
 
 ```powershell
-dsl-lang --version
+dsl --version
+dsl             # start the REPL
+dsl script.dsl  # run a file
 ```
 
-Or use PowerShell:
+Or install via PowerShell one-liner (no GUI needed):
 
 ```powershell
-irm https://raw.githubusercontent.com/YOUR_ORG/dsl-lang/main/install/install.ps1 | iex
+irm https://raw.githubusercontent.com/samantsagar/dsl_language/main/install/install.ps1 | iex
 ```
 
 ---
@@ -64,7 +68,7 @@ irm https://raw.githubusercontent.com/YOUR_ORG/dsl-lang/main/install/install.ps1
 
 ```bash
 # macOS (Homebrew)
-brew tap YOUR_ORG/tap
+brew tap samantsagar/tap
 brew install dsl-lang
 
 # Windows (Winget)
@@ -84,22 +88,24 @@ choco install dsl-lang
 **Prerequisites:** Rust toolchain (1.70+) from [rustup.rs](https://rustup.rs/).
 
 ```bash
-git clone https://github.com/YOUR_ORG/dsl-lang.git
-cd dsl-lang
+git clone https://github.com/samantsagar/dsl_language.git
+cd dsl_language
 
 # Base build (REPL + interpreter, no LLVM needed):
 cargo build --release
 
-# Full build (adds --compile / --emit-ir; requires LLVM 18):
-# macOS Apple Silicon:  export LLVM_SYS_180_PREFIX=/opt/homebrew/opt/llvm@18
-# macOS Intel:          export LLVM_SYS_180_PREFIX=/usr/local/opt/llvm@18
-# Ubuntu/Debian:        export LLVM_SYS_180_PREFIX=/usr/lib/llvm-18
-# Fedora/RHEL:          export LLVM_SYS_180_PREFIX=/usr/lib64/llvm18
-# Windows:              $env:LLVM_SYS_180_PREFIX = "C:\Program Files\LLVM"
+# Full build (adds --compile / --emit-ir; requires LLVM 21):
+# macOS Apple Silicon:  export LLVM_SYS_211_PREFIX=/opt/homebrew/opt/llvm@21
+# macOS Intel:          export LLVM_SYS_211_PREFIX=/usr/local/opt/llvm@21
+# Ubuntu/Debian:        export LLVM_SYS_211_PREFIX=/usr/lib/llvm-21
+# Fedora/RHEL:          export LLVM_SYS_211_PREFIX=/usr/lib64/llvm21
+# Windows:              $env:LLVM_SYS_211_PREFIX = "C:\LLVM"
 cargo build --release --features llvm
 
-# Copy to somewhere on your PATH:
-cp target/release/dsl-lang /usr/local/bin/   # macOS/Linux
+# Copy to somewhere on your PATH (macOS/Linux):
+cp target/release/dsl-lang /usr/local/bin/
+ln -s /usr/local/bin/dsl-lang /usr/local/bin/dsl   # short alias
+# Windows: copy dsl-lang.exe and dsl.exe to any directory in %PATH%
 ```
 
 See [DEVELOPMENT.md](../../DEVELOPMENT.md) for full build instructions.

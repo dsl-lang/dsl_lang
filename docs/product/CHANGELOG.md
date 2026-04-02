@@ -7,6 +7,41 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [2.0.3] — 2026-04-02 — LLVM 21 backend upgrade
+
+### Changed
+- **LLVM backend upgraded from 18 to 21** — inkwell `0.5` → `0.8`, `llvm-sys` `180` → `211`
+- Full build now requires **LLVM 21** instead of LLVM 18 (install with `brew install llvm@21` / `apt install llvm-21`)
+- `LLVM_SYS_180_PREFIX` env var renamed to `LLVM_SYS_211_PREFIX` for full builds
+- CI release workflow updated to install LLVM 21.1.2 on Linux, macOS, and Windows
+
+---
+
+## [2.0.2] — 2026-04-02 — License: AGPL-3.0 dual license
+
+### Changed
+- License changed from `MIT OR Apache-2.0` to `AGPL-3.0-only`
+- Added `LICENSE` (full AGPL-3.0 text), `LICENSE-COMMERCIAL.md`, and `NOTICE`
+- Added SPDX copyright headers to `src/main.rs` and `src/lib.rs`
+- Commercial use now requires a separate license — see `LICENSE-COMMERCIAL.md`
+
+---
+
+## [2.0.1] — 2026-04-02 — Installer polish
+
+### Added
+- **`dsl` short alias** — all install methods now place a `dsl` binary/symlink alongside `dsl-lang` so users can type `dsl script.dsl` instead of `dsl-lang script.dsl`.
+  - Unix (macOS / Linux): symlink created in `$HOME/.dsl-lang/bin/dsl` → `dsl-lang`
+  - Windows NSIS installer: `dsl.exe` copied from `dsl-lang.exe` at install time
+  - Windows PowerShell one-liner: `dsl.exe` created in the install bin dir
+  - Release archives (`.tar.gz` / `.zip`): both `dsl` and `dsl-lang` included
+- **Windows PowerShell one-liner** (`install/install.ps1`) updated to also set PATH for current session (not just new terminals)
+
+### Changed
+- All documentation examples updated to use `dsl` as the primary command
+
+---
+
 ## [2.0.0] — 2026-04-02 — DAP Debugger
 
 ### Added

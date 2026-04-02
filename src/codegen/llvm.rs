@@ -1865,7 +1865,7 @@ impl<'ctx> Compiler<'ctx> {
                         let malloc = self.module.get_function("gc_alloc").unwrap();
                         let two = self.i64_type().const_int(2, false);
                         let buf = self.builder.build_call(malloc, &[two.into()], "char_buf")
-                            .unwrap().try_as_basic_value().left().unwrap().into_pointer_value();
+                            .unwrap().try_as_basic_value().basic().unwrap().into_pointer_value();
                         // Load the character
                         let ch = self.builder.build_load(self.i8_type(), char_ptr, "ch").unwrap();
                         self.builder.build_store(buf, ch).unwrap();
@@ -1939,7 +1939,7 @@ impl<'ctx> Compiler<'ctx> {
                                         let i = val.val.into_int_value();
                                         let i64_val = self.builder.build_int_s_extend(i, self.i64_type(), "str_i").unwrap();
                                         self.builder.build_call(f, &[i64_val.into()], "to_str")
-                                            .unwrap().try_as_basic_value().left().unwrap().into_pointer_value()
+                                            .unwrap().try_as_basic_value().basic().unwrap().into_pointer_value()
                                     } else {
                                         // fallback: emit "<int>"
                                         self.builder.build_global_string_ptr("<int>", "interp_int")
@@ -1951,7 +1951,7 @@ impl<'ctx> Compiler<'ctx> {
                                         let fv = val.val.into_float_value();
                                         let bits = self.builder.build_bit_cast(fv, self.i64_type(), "fbits").unwrap().into_int_value();
                                         self.builder.build_call(f, &[bits.into()], "to_str")
-                                            .unwrap().try_as_basic_value().left().unwrap().into_pointer_value()
+                                            .unwrap().try_as_basic_value().basic().unwrap().into_pointer_value()
                                     } else {
                                         self.builder.build_global_string_ptr("<float>", "interp_float")
                                             .unwrap().as_pointer_value()
@@ -1968,7 +1968,7 @@ impl<'ctx> Compiler<'ctx> {
                             let concat_fn = self.module.get_function("dsl_string_concat")
                                 .ok_or_else(|| cg_err("dsl_string_concat not found"))?;
                             self.builder.build_call(concat_fn, &[acc.into(), part_ptr.into()], "interp_cat")
-                                .unwrap().try_as_basic_value().left().unwrap().into_pointer_value()
+                                .unwrap().try_as_basic_value().basic().unwrap().into_pointer_value()
                         }
                     });
                 }
@@ -2116,9 +2116,9 @@ impl<'ctx> Compiler<'ctx> {
 
         // Get lengths of both strings
         let len_a = self.builder.build_call(strlen, &[lhs.val.into()], "len_a")
-            .unwrap().try_as_basic_value().left().unwrap().into_int_value();
+            .unwrap().try_as_basic_value().basic().unwrap().into_int_value();
         let len_b = self.builder.build_call(strlen, &[rhs.val.into()], "len_b")
-            .unwrap().try_as_basic_value().left().unwrap().into_int_value();
+            .unwrap().try_as_basic_value().basic().unwrap().into_int_value();
 
         // Allocate: len_a + len_b + 1
         let total = self.builder.build_int_add(len_a, len_b, "total_len").unwrap();
@@ -2126,7 +2126,7 @@ impl<'ctx> Compiler<'ctx> {
             total, self.i64_type().const_int(1, false), "buf_size"
         ).unwrap();
         let buf = self.builder.build_call(malloc, &[total_plus_1.into()], "concat_buf")
-            .unwrap().try_as_basic_value().left().unwrap();
+            .unwrap().try_as_basic_value().basic().unwrap();
 
         // snprintf(buf, size, "%s%s", a, b)
         let fmt = self.builder.build_global_string_ptr("%s%s", "fmt_concat").unwrap();
@@ -2142,7 +2142,7 @@ impl<'ctx> Compiler<'ctx> {
     fn compile_string_compare(&mut self, op: &BinOp, lhs: TypedValue<'ctx>, rhs: TypedValue<'ctx>) -> CgResult<TypedValue<'ctx>> {
         let strcmp = self.module.get_function("strcmp").unwrap();
         let cmp_result = self.builder.build_call(strcmp, &[lhs.val.into(), rhs.val.into()], "strcmp_call")
-            .unwrap().try_as_basic_value().left().unwrap().into_int_value();
+            .unwrap().try_as_basic_value().basic().unwrap().into_int_value();
         let zero = self.i32_type().const_int(0, false);
         let result = match op {
             BinOp::Eq =>self.builder.build_int_compare(IntPredicate::EQ, cmp_result, zero, "streq").unwrap(),
@@ -2163,7 +2163,7 @@ impl<'ctx> Compiler<'ctx> {
             // Empty array literal — default to FloatArray (common in ML code: let mut preds = [])
             let byte_size = self.i64_type().const_int(0, false);
             let data_ptr = self.builder.build_call(malloc, &[byte_size.into()], "arr_data")
-                .unwrap().try_as_basic_value().left().unwrap().into_pointer_value();
+                .unwrap().try_as_basic_value().basic().unwrap().into_pointer_value();
             let arr_struct = self.array_struct_type();
             let mut struct_val = arr_struct.get_undef();
             struct_val = self.builder.build_insert_value(struct_val, self.i64_type().const_int(0, false), 0, "arr_len")
@@ -2184,7 +2184,7 @@ impl<'ctx> Compiler<'ctx> {
         // Allocate buffer: len * 8 bytes (both i64 and f64 are 8 bytes)
         let byte_size = self.i64_type().const_int(len * 8, false);
         let data_ptr = self.builder.build_call(malloc, &[byte_size.into()], "arr_data")
-            .unwrap().try_as_basic_value().left().unwrap().into_pointer_value();
+            .unwrap().try_as_basic_value().basic().unwrap().into_pointer_value();
 
         // Store each element
         if is_float {
@@ -2346,7 +2346,7 @@ impl<'ctx> Compiler<'ctx> {
         let total_len = self.builder.build_int_add(len_a, len_b, "total_len").unwrap();
         let byte_size = self.builder.build_int_mul(total_len, self.i64_type().const_int(8, false), "byte_size").unwrap();
         let new_data = self.builder.build_call(malloc, &[byte_size.into()], "concat_data")
-            .unwrap().try_as_basic_value().left().unwrap().into_pointer_value();
+            .unwrap().try_as_basic_value().basic().unwrap().into_pointer_value();
 
         // Copy first array: memcpy(new_data, data_a, len_a * 8)
         let memcpy = self.module.get_function("memcpy").unwrap();
@@ -2442,7 +2442,7 @@ impl<'ctx> Compiler<'ctx> {
         let result = self.builder.build_call(fn_val, &call_args, "method_result")
             .unwrap()
             .try_as_basic_value()
-            .left()
+            .basic()
             .unwrap();
 
         Ok(TypedValue { val: result, ty: ValType::Int })
@@ -2506,7 +2506,7 @@ impl<'ctx> Compiler<'ctx> {
                 // Non-empty string is truthy: strlen(s) != 0
                 let strlen = self.module.get_function("strlen").unwrap();
                 let len = self.builder.build_call(strlen, &[val.val.into()], "str_len")
-                    .unwrap().try_as_basic_value().left().unwrap().into_int_value();
+                    .unwrap().try_as_basic_value().basic().unwrap().into_int_value();
                 let zero = self.i64_type().const_int(0, false);
                 let cmp = self.builder.build_int_compare(IntPredicate::NE, len, zero, "str_truthy").unwrap();
                 Ok(cmp)
@@ -2661,7 +2661,7 @@ impl<'ctx> Compiler<'ctx> {
                                 strcmp,
                                 &[scrutinee.val.into(), lit_val.val.into()],
                                 "strcmp_call",
-                            ).unwrap().try_as_basic_value().left().unwrap().into_int_value();
+                            ).unwrap().try_as_basic_value().basic().unwrap().into_int_value();
                             let zero = self.i32_type().const_int(0, false);
                             self.builder.build_int_compare(IntPredicate::EQ, cmp_result, zero, "streq").unwrap()
                         }
@@ -2797,7 +2797,7 @@ impl<'ctx> Compiler<'ctx> {
                             let strlen = self.module.get_function("strlen").unwrap();
                             let len = self.builder.build_call(
                                 strlen, &[val.val.into()], "len"
-                            ).unwrap().try_as_basic_value().left().unwrap();
+                            ).unwrap().try_as_basic_value().basic().unwrap();
                             return Ok(TypedValue { val: len, ty: ValType::Int });
                         }
                         ValType::IntArray | ValType::FloatArray => {
@@ -2851,7 +2851,7 @@ impl<'ctx> Compiler<'ctx> {
 
                     let malloc = self.module.get_function("gc_alloc").unwrap();
                     let new_data = self.builder.build_call(malloc, &[new_bytes.into()], "push_data")
-                        .unwrap().try_as_basic_value().left().unwrap().into_pointer_value();
+                        .unwrap().try_as_basic_value().basic().unwrap().into_pointer_value();
 
                     // memcpy old data into new buffer (old_len * 8 bytes)
                     let memcpy = self.module.get_function("memcpy").unwrap();
@@ -2927,7 +2927,7 @@ impl<'ctx> Compiler<'ctx> {
 
                     let call = self.builder.build_indirect_call(fn_type, fn_ptr, &compiled_args, "indirect_call").unwrap();
                     let ret_val = call.try_as_basic_value()
-                        .left()
+                        .basic()
                         .unwrap_or(self.i64_type().const_int(0, false).into());
                     return Ok(TypedValue { val: ret_val, ty: ValType::Int });
                 }
@@ -2966,7 +2966,7 @@ impl<'ctx> Compiler<'ctx> {
                 .map(|(_, rt)| rt.clone())
                 .unwrap_or(ValType::Int);
             let ret_val = call.try_as_basic_value()
-                .left()
+                .basic()
                 .unwrap_or(self.i64_type().const_int(0, false).into());
             Ok(TypedValue { val: ret_val, ty: ret_type })
         } else {
@@ -2988,7 +2988,7 @@ impl<'ctx> Compiler<'ctx> {
 
             let call = self.builder.build_indirect_call(fn_type, fn_ptr, &compiled_args, "indirect_call").unwrap();
             let ret_val = call.try_as_basic_value()
-                .left()
+                .basic()
                 .unwrap_or(self.i64_type().const_int(0, false).into());
             Ok(TypedValue { val: ret_val, ty: ValType::Int })
         }
@@ -3360,7 +3360,7 @@ impl<'ctx> Compiler<'ctx> {
             "cuda_rc",
         ).unwrap()
          .try_as_basic_value()
-         .left()
+         .basic()
          .unwrap()
          .into_int_value();
 
@@ -3400,7 +3400,7 @@ impl<'ctx> Compiler<'ctx> {
             .build_call(cpu_impl_fn, &fwd_args, "cpu_ret")
             .unwrap()
             .try_as_basic_value()
-            .left()
+            .basic()
             .unwrap()
             .into_int_value();
         self.builder.build_return(Some(&cpu_ret)).unwrap();
