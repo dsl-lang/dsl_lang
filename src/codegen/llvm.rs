@@ -3082,6 +3082,7 @@ impl<'ctx> Compiler<'ctx> {
             });
 
         // Link with system linker, including GC runtime.
+        // Use -fPIE/-pie so the linker is happy on Linux (Ubuntu defaults to PIE).
         // Pass -g when debug info is enabled so the linker preserves DWARF sections.
         let mut cmd = std::process::Command::new("cc");
         cmd.arg(&obj_path)
@@ -3089,8 +3090,9 @@ impl<'ctx> Compiler<'ctx> {
         if let Some(ref cs) = cuda_source {
             cmd.arg(cs);
         }
-        cmd.arg("-O3")
-            .arg("-march=native");
+        cmd.arg("-O2")   // -O3 + -march=native can miscompile on some CI VMs
+            .arg("-fPIE")
+            .arg("-pie");
         if self.debug_enabled {
             cmd.arg("-g");
         }
