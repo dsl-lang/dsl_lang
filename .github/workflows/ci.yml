@@ -66,52 +66,55 @@ jobs:
           key: ${{ runner.os }}-full-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-full-cargo-
 
-      # ── LLVM 18 setup ──────────────────────────────────────────────────
-      - name: Install LLVM 18 (Ubuntu)
+      # ── LLVM 21 setup ──────────────────────────────────────────────────
+      - name: Install LLVM 21 (Ubuntu)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -y
           sudo apt-get install -y wget lsb-release software-properties-common gnupg gcc
           wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
           chmod +x /tmp/llvm.sh
-          sudo /tmp/llvm.sh 18 all
-          sudo apt-get install -y llvm-18-dev libclang-18-dev clang-18 libpolly-18-dev || true
-          echo "LLVM_SYS_180_PREFIX=/usr/lib/llvm-18" >> $GITHUB_ENV
-          echo "LLVM_SYS_180_PREFER_STATIC=1" >> $GITHUB_ENV
-          echo "LD_LIBRARY_PATH=/usr/lib/llvm-18/lib:${LD_LIBRARY_PATH}" >> $GITHUB_ENV
+          sudo /tmp/llvm.sh 21 all
+          sudo apt-get install -y llvm-21-dev libclang-21-dev clang-21 libpolly-21-dev || true
+          echo "LLVM_SYS_211_PREFIX=/usr/lib/llvm-21" >> $GITHUB_ENV
+          echo "LLVM_SYS_211_PREFER_STATIC=1" >> $GITHUB_ENV
+          echo "LD_LIBRARY_PATH=/usr/lib/llvm-21/lib:${LD_LIBRARY_PATH}" >> $GITHUB_ENV
 
-      - name: Install LLVM 18 (macOS)
+      - name: Install LLVM 21 (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install llvm@18
-          LLVM_PREFIX="$(brew --prefix llvm@18)"
-          echo "LLVM_SYS_180_PREFIX=${LLVM_PREFIX}" >> $GITHUB_ENV
-          echo "LLVM_SYS_180_PREFER_STATIC=1" >> $GITHUB_ENV
+          brew install llvm@21
+          LLVM_PREFIX="$(brew --prefix llvm@21)"
+          echo "LLVM_SYS_211_PREFIX=${LLVM_PREFIX}" >> $GITHUB_ENV
+          echo "LLVM_SYS_211_PREFER_STATIC=1" >> $GITHUB_ENV
           echo "LIBRARY_PATH=${LLVM_PREFIX}/lib" >> $GITHUB_ENV
           echo "LDFLAGS=-L${LLVM_PREFIX}/lib" >> $GITHUB_ENV
 
-      - name: Install LLVM 18 (Windows)
+      - name: Install LLVM 21 (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          # Use winget to install LLVM 18 (available on all windows-latest runners)
-          # Uninstall the pre-installed LLVM 20 first, then install 18
-          winget uninstall --id LLVM.LLVM --silent --accept-source-agreements 2>$null; $true
-          winget install --id LLVM.LLVM --version 18.1.8 --silent --accept-package-agreements --accept-source-agreements --override "/S /D=C:\llvm18"
-          $llvmPath = "C:\llvm18"
-          echo "LLVM_SYS_180_PREFIX=$llvmPath" >> $env:GITHUB_ENV
-          echo "LLVM_SYS_180_PREFER_STATIC=1" >> $env:GITHUB_ENV
-          echo "$llvmPath\bin" >> $env:GITHUB_PATH
+          $url      = "https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.2/LLVM-21.1.2-win64.exe"
+          $installer = "$env:TEMP\LLVM-21.1.2-win64.exe"
+          Write-Host "Downloading LLVM 21.1.2..."
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
+          Write-Host "Installing LLVM 21.1.2..."
+          Start-Process -FilePath $installer -ArgumentList "/S", "/D=C:\LLVM" -Wait
+          $llvmPath = "C:\LLVM"
+          echo "LLVM_SYS_211_PREFIX=$llvmPath"      >> $env:GITHUB_ENV
+          echo "LLVM_SYS_211_PREFER_STATIC=1"        >> $env:GITHUB_ENV
+          echo "$llvmPath\bin"                       >> $env:GITHUB_PATH
 
       # ── Set runtime library path so compiled test binaries can find libLLVM ──
       - name: Set LLVM library path (Ubuntu)
         if: runner.os == 'Linux'
-        run: echo "LD_LIBRARY_PATH=/usr/lib/llvm-18/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> $GITHUB_ENV
+        run: echo "LD_LIBRARY_PATH=/usr/lib/llvm-21/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> $GITHUB_ENV
 
       - name: Set LLVM library path (macOS)
         if: runner.os == 'macOS'
         run: |
-          LLVM_PREFIX="$(brew --prefix llvm@18)"
+          LLVM_PREFIX="$(brew --prefix llvm@21)"
           echo "DYLD_LIBRARY_PATH=${LLVM_PREFIX}/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" >> $GITHUB_ENV
 
       # ── Build & Test ───────────────────────────────────────────────────
