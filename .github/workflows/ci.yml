@@ -100,8 +100,9 @@ jobs:
           $ProgressPreference = 'SilentlyContinue'
           Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
           Write-Host "Installing LLVM 21.1.2..."
-          Start-Process -FilePath $installer -ArgumentList "/S", "/D=C:\LLVM" -Wait
-          $llvmPath = "C:\LLVM"
+          Start-Process -FilePath $installer -ArgumentList "/S" -Wait
+          # NSIS ignores /D= in silent mode; LLVM installs to its default path
+          $llvmPath = "C:\Program Files\LLVM"
           echo "LLVM_SYS_211_PREFIX=$llvmPath"      >> $env:GITHUB_ENV
           echo "LLVM_SYS_211_PREFER_STATIC=1"        >> $env:GITHUB_ENV
           echo "$llvmPath\bin"                       >> $env:GITHUB_PATH
