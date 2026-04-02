@@ -91,6 +91,16 @@ jobs:
           echo "LIBRARY_PATH=${LLVM_PREFIX}/lib" >> $GITHUB_ENV
           echo "LDFLAGS=-L${LLVM_PREFIX}/lib" >> $GITHUB_ENV
 
+      - name: Install libxml2 (Windows — required by calamine)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # GitHub-hosted Windows runners have vcpkg pre-installed at C:\vcpkg
+          $vcpkgRoot = "C:\vcpkg"
+          vcpkg install libxml2:x64-windows-static
+          $libDir = "$vcpkgRoot\installed\x64-windows-static\lib"
+          echo "LIB=$libDir;$env:LIB" >> $env:GITHUB_ENV
+
       - name: Install LLVM 21 (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

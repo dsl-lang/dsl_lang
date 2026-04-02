@@ -4,6 +4,17 @@ This file records architectural and language design decisions with rationale. Ne
 
 ---
 
+## 2026-04-03: Fix Windows CI linker error — install libxml2 via vcpkg
+
+**Decision:** Add a `vcpkg install libxml2:x64-windows-static` step before the LLVM install in the `test-full` CI job on Windows, and prepend the vcpkg static lib directory to the `LIB` environment variable.
+
+**Rationale:** The `calamine` crate (Excel reader) transitively requires `libxml2s.lib` at link time on Windows MSVC targets. GitHub-hosted Windows runners do not have this library pre-installed, causing `LNK1181: cannot open input file 'libxml2s.lib'`. vcpkg is pre-installed on GitHub Windows runners at `C:\vcpkg`, so `vcpkg install libxml2:x64-windows-static` is the zero-extra-tooling fix.
+
+**What changed:**
+- `.github/workflows/ci.yml`: new "Install libxml2 (Windows)" step in `test-full` job; sets `LIB` to include vcpkg static lib path.
+
+---
+
 ## 2026-04-02: Upgrade inkwell and LLVM backend from 18 to 21
 
 **Decision:** Update the LLVM codegen backend from inkwell 0.5 / LLVM 18 to inkwell 0.8 / LLVM 21.
