@@ -91,14 +91,25 @@ jobs:
           echo "LIBRARY_PATH=${LLVM_PREFIX}/lib" >> $GITHUB_ENV
           echo "LDFLAGS=-L${LLVM_PREFIX}/lib" >> $GITHUB_ENV
 
-      - name: Install libxml2 (Windows — required by calamine)
+      - name: Install libxml2 (Windows — required by LLVM system-libs)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          # GitHub-hosted Windows runners have vcpkg pre-installed at C:\vcpkg
-          $vcpkgRoot = "C:\vcpkg"
+          # LLVM's llvm-config --system-libs includes libxml2 on Windows.
+          # llvm-sys emits cargo:rustc-link-lib=static=xml2 which MSVC resolves
+          # as libxml2s.lib — the vcpkg x64-windows-static naming convention.
+          # GitHub Windows runners have vcpkg at C:\vcpkg.
+          $env:VCPKG_DEFAULT_TRIPLET = "x64-windows-static"
+          vcpkg integrate install
           vcpkg install libxml2:x64-windows-static
-          $libDir = "$vcpkgRoot\installed\x64-windows-static\lib"
+          $libDir = "C:\vcpkg\installed\x64-windows-static\lib"
+          if (-not (Test-Path "$libDir\libxml2s.lib")) {
+            Write-Error "libxml2s.lib not found at $libDir — vcpkg install may have failed"
+            Get-ChildItem "C:\vcpkg\installed" -Recurse -Filter "*.lib" | Where-Object { $_.Name -like "*xml*" }
+            exit 1
+          }
+          Write-Host "Found libxml2s.lib at $libDir"
+          # Prepend to LIB so MSVC linker finds it before any system paths
           echo "LIB=$libDir;$env:LIB" >> $env:GITHUB_ENV
 
       - name: Install LLVM 21 (Windows)
