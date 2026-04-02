@@ -95,31 +95,22 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          # Download and run the official LLVM 21 NSIS installer
-          $url       = "https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.2/LLVM-21.1.2-win64.exe"
-          $installer = "$env:TEMP\LLVM-21.1.2-win64.exe"
-          Write-Host "Downloading LLVM 21.1.2..."
+          # Use the pre-extracted zip — no installer/UAC needed, works reliably in CI
+          $url      = "https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.2/clang+llvm-21.1.2-x86_64-pc-windows-msvc.tar.xz"
+          $archive  = "$env:TEMP\llvm-21.tar.xz"
+          $llvmPath = "C:\llvm-21"
+          Write-Host "Downloading LLVM 21.1.2 (zip)..."
           $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
-          Write-Host "Installing LLVM 21.1.2 (silent)..."
-          Start-Process -FilePath $installer -ArgumentList "/S" -Wait -PassThru | Out-Null
-          # Give the installer a moment to finish writing files
-          Start-Sleep -Seconds 5
-          # NSIS silent install lands in C:\Program Files\LLVM
-          $llvmPath = "C:\Program Files\LLVM"
+          Invoke-WebRequest -Uri $url -OutFile $archive -UseBasicParsing
+          Write-Host "Extracting..."
+          # tar is available on Windows Server 2019+ / Windows 10+
+          New-Item -ItemType Directory -Force -Path $llvmPath | Out-Null
+          tar -xf $archive -C $llvmPath --strip-components=1
           if (-not (Test-Path "$llvmPath\bin\llvm-config.exe")) {
-            Write-Host "llvm-config not found at $llvmPath — searching for alternate install location..."
-            $found = Get-ChildItem "C:\Program Files" -Filter "llvm-config.exe" -Recurse -ErrorAction SilentlyContinue |
-                     Select-Object -First 1
-            if ($found) {
-              $llvmPath = $found.Directory.Parent.FullName
-              Write-Host "Found LLVM at: $llvmPath"
-            } else {
-              Write-Error "LLVM installation not found. Aborting."
-              exit 1
-            }
+            Write-Error "llvm-config.exe not found after extraction — aborting."
+            exit 1
           }
-          Write-Host "Using LLVM prefix: $llvmPath"
+          Write-Host "LLVM installed at: $llvmPath"
           echo "LLVM_SYS_211_PREFIX=$llvmPath"   >> $env:GITHUB_ENV
           echo "LLVM_SYS_211_PREFER_STATIC=1"     >> $env:GITHUB_ENV
           echo "$llvmPath\bin"                    >> $env:GITHUB_PATH
