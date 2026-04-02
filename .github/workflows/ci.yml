@@ -70,10 +70,15 @@ jobs:
       - name: Install LLVM 18 (Ubuntu)
         if: runner.os == 'Linux'
         run: |
-          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 18
-          sudo apt-get install -y libpolly-18-dev clang-18 || true
+          sudo apt-get update -y
+          sudo apt-get install -y wget lsb-release software-properties-common gnupg
+          wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
+          chmod +x /tmp/llvm.sh
+          sudo /tmp/llvm.sh 18 all
+          sudo apt-get install -y llvm-18-dev libclang-18-dev clang-18 libpolly-18-dev || true
           echo "LLVM_SYS_180_PREFIX=/usr/lib/llvm-18" >> $GITHUB_ENV
-          echo "LD_LIBRARY_PATH=/usr/lib/llvm-18/lib:$LD_LIBRARY_PATH" >> $GITHUB_ENV
+          echo "LLVM_SYS_180_PREFER_STATIC=1" >> $GITHUB_ENV
+          echo "LD_LIBRARY_PATH=/usr/lib/llvm-18/lib:${LD_LIBRARY_PATH}" >> $GITHUB_ENV
 
       - name: Install LLVM 18 (macOS)
         if: runner.os == 'macOS'
@@ -81,6 +86,7 @@ jobs:
           brew install llvm@18
           LLVM_PREFIX="$(brew --prefix llvm@18)"
           echo "LLVM_SYS_180_PREFIX=${LLVM_PREFIX}" >> $GITHUB_ENV
+          echo "LLVM_SYS_180_PREFER_STATIC=1" >> $GITHUB_ENV
           echo "LIBRARY_PATH=${LLVM_PREFIX}/lib" >> $GITHUB_ENV
           echo "LDFLAGS=-L${LLVM_PREFIX}/lib" >> $GITHUB_ENV
 
@@ -89,14 +95,17 @@ jobs:
         id: install-llvm-windows
         uses: KyleMayes/install-llvm-action@v2
         with:
-          version: "18"
+          version: "18.1"
+          directory: "C:/llvm18"
 
       - name: Set LLVM prefix (Windows)
         if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          $llvmPath = "${{ steps.install-llvm-windows.outputs.llvm-path }}"
+          $llvmPath = "C:/llvm18"
           echo "LLVM_SYS_180_PREFIX=$llvmPath" >> $env:GITHUB_ENV
-          echo "$llvmPath\bin" >> $env:GITHUB_PATH
+          echo "LLVM_SYS_180_PREFER_STATIC=1" >> $env:GITHUB_ENV
+          echo "$llvmPath/bin" >> $env:GITHUB_PATH
 
       # ── Set runtime library path so compiled test binaries can find libLLVM ──
       - name: Set LLVM library path (Ubuntu)
@@ -111,16 +120,10 @@ jobs:
 
       # ── Build & Test ───────────────────────────────────────────────────
       - name: Build (full — with LLVM)
-        env:
-          LLVM_LINK_LLVM_DYLIB: "1"
         run: cargo build --workspace --features llvm
 
       - name: Test (full — with LLVM)
-        env:
-          LLVM_LINK_LLVM_DYLIB: "1"
         run: cargo test --workspace --features llvm
 
       - name: Verify --version works (full)
-        env:
-          LLVM_LINK_LLVM_DYLIB: "1"
         run: cargo run --features llvm -- --version
