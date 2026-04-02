@@ -8,6 +8,7 @@ mod fmt;
 mod lint;
 mod lsp;
 mod doc;
+mod dap;
 
 use std::io::{self, Write, BufRead};
 
@@ -389,6 +390,9 @@ fn main() {
         Some("--lsp") => {
             lsp::run_lsp_server();
         }
+        Some("--dap") => {
+            dap::run_dap_server();
+        }
         Some("--version") | Some("-V") => {
             println!("dsl-lang {}", env!("CARGO_PKG_VERSION"));
         }
@@ -404,6 +408,7 @@ fn main() {
             println!("  dsl-lang --lint <file>           Lint source file for warnings");
             println!("  dsl-lang --doc <file> [--html] [-o out]  Generate documentation");
             println!("  dsl-lang --lsp                   Start LSP server (stdio)");
+            println!("  dsl-lang --dap                   Start DAP debug server (stdio)");
             println!("  dsl-lang --version               Show version");
             println!("  dsl-lang --help                  Show this help");
         }

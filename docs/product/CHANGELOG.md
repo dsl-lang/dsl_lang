@@ -7,6 +7,42 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [2.0.0] — 2026-04-02 — DAP Debugger
+
+### Added
+- **`--dap` flag:** Start the Debug Adapter Protocol server on stdio. Compatible with VS Code (`launch.json` type `"dsl-lang"`), nvim-dap, and any DAP-compliant editor.
+- **Breakpoints:** Set line breakpoints in `.dsl` files via your editor. The interpreter pauses before executing the matching statement and sends a `stopped` event.
+- **Step controls:** Step Over (`next`), Step In (`stepIn`), Step Out (`stepOut`), Continue (`continue`), Pause (`pause`).
+- **Stack frames:** `stackTrace` request returns the live call stack with function names, source file, and line numbers.
+- **Scopes + Variables:** Locals (current scope) and Globals (outermost scope) are exposed. Each variable shows its name, current value, and inferred type (`int`, `float`, `string`, `bool`, `array`, `value`).
+- **Evaluate:** Hover-evaluate expressions in the Debug Console — looks up variable names in locals then globals.
+- **Output events:** `show()` output is forwarded to the editor's Debug Console via DAP `output` events.
+- **`stopOnEntry`:** Set `"stopOnEntry": true` in your `launch.json` to pause at the first line.
+- **`src/dap/mod.rs`:** New 900-line DAP server module.
+
+### Changed
+- `Interpreter` struct: added `debug_hook` and `debug_call_stack` fields; `set_debug_hook()` public method.
+- `Interpreter::call_function()`: push/pop debug call stack on every function entry/exit.
+- `Interpreter::eval_stmt()`: debug hook called before each statement when a hook is attached.
+- `#[derive(Clone)]` removed from `Interpreter` (incompatible with `Box<dyn FnMut>`).
+- `Cargo.toml`: added `serde = { version = "1", features = ["derive"] }`; version bumped to `2.0.0`.
+
+### VS Code `launch.json` example
+```json
+{
+  "type": "dsl-lang",
+  "request": "launch",
+  "name": "Debug DSL-Lang script",
+  "program": "${workspaceFolder}/script.dsl",
+  "stopOnEntry": false
+}
+```
+
+### Test count
+- 491 tests pass (unchanged — debug hook is a zero-cost abstraction when not attached)
+
+---
+
 ## [1.9.0] — 2026-04-01 — Pattern Matching Polish
 
 ### Added

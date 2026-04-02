@@ -9,3 +9,4 @@ pub mod types;
 pub mod codegen;
 pub mod fmt;
 pub mod lint;
+pub mod dap;

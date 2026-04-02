@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "dsl-lang"
-version = "1.0.0"
+version = "2.0.0"
 edition = "2021"
 description = "A programming language for Data Science and Machine Learning"
 homepage = "https://github.com/YOUR_ORG/dsl-lang"
@@ -31,6 +31,7 @@ llvm = ["dep:inkwell"]
 [dependencies]
 inkwell = { version = "0.5", features = ["llvm18-0"], optional = true }
 csv = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 calamine = "0.24"
 tower-lsp = "0.20"

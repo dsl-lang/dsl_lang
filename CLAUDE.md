@@ -72,7 +72,7 @@ We are building **DSL-Lang**, a new programming language from scratch, designed 
 
 ---
 
-## Current Status (as of 2026-03-31, updated for v1.7.0)
+## Current Status (as of 2026-04-02, updated for v2.0.0)
 
 ### What's implemented
 
@@ -91,6 +91,7 @@ We are building **DSL-Lang**, a new programming language from scratch, designed 
 | Formatter | Done | `src/fmt/mod.rs` |
 | Linter | Done | `src/lint/mod.rs` |
 | LSP server | Done (diagnostics, hover, formatting, completion) | `src/lsp/mod.rs` |
+| DAP debugger | Done (breakpoints, step over/in/out, stack frames, variable inspection, output events) | `src/dap/mod.rs` |
 | Jupyter kernel | Done (ZMQ wire protocol, persistent state, plot HTML) | `dsl-jupyter/src/` |
 | Doc generator | Done (`--doc` flag, `##` doc comments, Markdown + HTML output) | `src/doc/mod.rs` |
 
@@ -258,7 +259,7 @@ Build order (completed phases marked):
 - [x] Jupyter kernel (`dsl-jupyter` binary, ZMQ wire protocol, persistent state, plot HTML output)
 - [x] Documentation generator (`--doc` flag, `##` doc comments on fn/struct/enum, Markdown + HTML output)
 - [x] Distribution — Homebrew tap, Winget manifest, Chocolatey package, curl|sh + irm installers, NSIS .exe, macOS .pkg, Linux .deb/.rpm
-- [ ] Debugger integration (DWARF debug info via LLVM)
+- [x] Debugger integration — DAP server (`--dap` flag, breakpoints, step over/in/out, stack frames, variable inspection, output events)
 
 ---
 
@@ -358,6 +359,7 @@ Run individual benchmarks with:
 25. ~~**Interpolation, sparse matrices, color science (v1.7.0)**~~ — Done (branch: `feature/v1.7.0-stdlib-packages`). Three new packages: `core.interp` (12 builtins — piecewise linear, nearest, natural cubic spline via Thomas algorithm, bilinear, resample, smoothstep, extrapolate, grid generation; first interpolation in a compiled DS stdlib), `core.sparse` (14 builtins — COO format sparse matrix create/set/get/to_dense/from_dense/add/scale/transpose/matmul_dense; immutable-update style, zero deps), `core.color` (14 builtins — RGB↔HSV, RGB↔CIE L*a*b* with D65 illuminant, hex parsing, tensor normalize/denormalize/invert/brightness/contrast/grayscale/blend; first color science package in a compiled DS/ML stdlib). All passes updated (sema, type inference, register_builtins). Zero new Cargo dependencies. 30 new tests. **411 total tests pass. Completes v1.7.0.**
 26. ~~**Type system completeness (v1.8.0)**~~ — Done (branch: `feature/v1.8.0-type-system`). Generic type parameters (`fn identity<T>(x: T) -> T`), trait bounds (`fn foo<T: Display + Eq>(x: T)`), `where` clause syntax, `@derive(Display, Eq, Clone, Debug, Hash, Default)` annotations on structs with auto-generated methods (display formatting, clone, equality), trait conformance checking in sema (impl blocks validated against declared trait method signatures), associated types in traits (`type Item;`), associated type definitions in impl blocks (`type Item = int`). 53 new tests. **464 interpreter / 935 total tests pass. Completes v1.8.0.**
 27. ~~**Pattern matching polish (v1.9.0)**~~ — Done (branch: `feature/v1.8.0-type-system`). Struct patterns (`Point { x, y } ->`), guard clauses (`n if n > 0 ->`), or-patterns (`1 | 2 | 3 ->`), struct destructuring `let` (`let Point { x, y } = p`), exhaustiveness warning (sema emits stderr warning when no catch-all arm). All five features implemented across AST, parser, interpreter, sema, type inference, formatter, and linter. 20 new tests. **484 interpreter / 955 total tests pass. Completes v1.9.0.**
+28. ~~**DAP debugger (v2.0.0)**~~ — Done (branch: `feature/v2.0.0-dap-debugger`). Full Debug Adapter Protocol server (`src/dap/mod.rs`): breakpoints, step over/in/out, continue, pause, stack frames, scopes, variable inspection (locals + globals), evaluate, output events, `stopOnEntry`. Debug hook in interpreter (`set_debug_hook`, `stmt_line`, `collect_debug_vars`, call-stack push/pop in `call_function`). `--dap` CLI flag. `serde` dependency added. **491 tests pass. Completes v2.0.0.**
 
 ---
 

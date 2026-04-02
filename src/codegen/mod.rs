@@ -386,7 +386,6 @@ struct EnumDef {
     variants: HashMap<String, usize>, // variant_name -> field count
 }
 
-#[derive(Clone)]
 pub struct Interpreter {
     env: Env,
     /// Captured output from show() calls — drained by Jupyter kernel per cell
@@ -410,6 +409,13 @@ pub struct Interpreter {
     struct_traits: HashMap<String, Vec<String>>,
     /// struct_name -> [field names in order] — for @derive(Display) auto-formatting
     derived_display: HashMap<String, Vec<String>>,
+    /// Optional debug hook called before each statement.
+    /// Receives: (line, col, locals, globals, call_stack).
+    /// Returns false to terminate execution.
+    #[allow(clippy::type_complexity)]
+    debug_hook: Option<Box<dyn FnMut(u32, u32, Vec<(String, String)>, Vec<(String, String)>, Vec<(String, u32)>) -> bool + Send>>,
+    /// Call stack for debug: (function_name, current_line)
+    debug_call_stack: Vec<(String, u32)>,
 }
 
 // ─── Standard Library Module Registry ───────────────────────────────────────
@@ -927,9 +933,22 @@ impl Interpreter {
             simd_fns: std::collections::HashSet::new(),
             struct_traits: HashMap::new(),
             derived_display: HashMap::new(),
+            debug_hook: None,
+            debug_call_stack: Vec::new(),
         };
         interp.register_builtins();
         interp
+    }
+
+    /// Attach a debug hook called before each statement.
+    /// The hook receives (line, col, locals, globals, call_stack) and returns
+    /// `true` to continue execution or `false` to terminate.
+    #[allow(clippy::type_complexity)]
+    pub fn set_debug_hook(
+        &mut self,
+        hook: Box<dyn FnMut(u32, u32, Vec<(String, String)>, Vec<(String, String)>, Vec<(String, u32)>) -> bool + Send>,
+    ) {
+        self.debug_hook = Some(hook);
     }
 
     fn register_builtins(&mut self) {
@@ -1241,7 +1260,63 @@ impl Interpreter {
         }
     }
 
+    /// Extract the line number from a statement (best-effort).
+    fn stmt_line(stmt: &Stmt) -> u32 {
+        match stmt {
+            Stmt::Let    { span, .. }       => span.line as u32,
+            Stmt::Return { span, .. }       => span.line as u32,
+            Stmt::While  { span, .. }       => span.line as u32,
+            Stmt::For    { span, .. }       => span.line as u32,
+            Stmt::Break(span)               => span.line as u32,
+            Stmt::Continue(span)            => span.line as u32,
+            Stmt::LetPattern { span, .. }   => span.line as u32,
+            Stmt::Expr(_)                   => 0,
+        }
+    }
+
+    /// Collect locals (current scope) and globals (outermost scope) for the debugger.
+    fn collect_debug_vars(&self) -> (Vec<(String, String)>, Vec<(String, String)>) {
+        let locals: Vec<(String, String)> = self.env.last()
+            .map(|scope| {
+                scope.iter()
+                    .map(|(k, v)| (k.clone(), format!("{}", v)))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let globals: Vec<(String, String)> = self.env.first()
+            .map(|scope| {
+                scope.iter()
+                    .filter(|(k, _)| !k.starts_with("__builtin_"))
+                    .map(|(k, v)| (k.clone(), format!("{}", v)))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        (locals, globals)
+    }
+
     fn eval_stmt(&mut self, stmt: &Stmt) -> Result<Value, EvalError> {
+        // ── Debug hook ──────────────────────────────────────────────────
+        if self.debug_hook.is_some() {
+            let line = Self::stmt_line(stmt);
+            if line > 0 {
+                let (locals, globals) = self.collect_debug_vars();
+                let call_stack = self.debug_call_stack.clone();
+                let should_continue = if let Some(ref mut hook) = self.debug_hook {
+                    hook(line, 1, locals, globals, call_stack)
+                } else {
+                    true
+                };
+                if !should_continue {
+                    return Err(EvalError {
+                        message: "Debugger terminated execution".to_string(),
+                        signal: None,
+                    });
+                }
+            }
+        }
+
         match stmt {
             Stmt::Let { name, value, .. } => {
                 let val = self.eval_expr(value)?;
@@ -2094,6 +2169,11 @@ impl Interpreter {
                 let saved_env = std::mem::replace(&mut self.env, closure_env.clone());
                 env_push(&mut self.env);
 
+                // Push debug call stack frame
+                if self.debug_hook.is_some() {
+                    self.debug_call_stack.push((name.clone(), 0));
+                }
+
                 // Bind the function itself for recursion
                 env_set(&mut self.env, name.clone(), Value::Function {
                     name: name.clone(),
@@ -2115,6 +2195,11 @@ impl Interpreter {
                     Err(EvalError { signal: Some(Signal::PropagateErr(val)), .. }) => Ok(val),
                     Err(e) => Err(e),
                 };
+
+                // Pop debug call stack frame
+                if self.debug_hook.is_some() {
+                    self.debug_call_stack.pop();
+                }
 
                 env_pop(&mut self.env);
                 self.env = saved_env;
@@ -3087,6 +3172,8 @@ impl Interpreter {
                                 simd_fns: std::collections::HashSet::new(),
                                 struct_traits: HashMap::new(),
                                 derived_display: HashMap::new(),
+                                debug_hook: None,
+                                debug_call_stack: Vec::new(),
                             };
                             let mut out = Vec::with_capacity(chunk.len());
                             for val in chunk {
@@ -3165,6 +3252,8 @@ impl Interpreter {
                                 simd_fns: std::collections::HashSet::new(),
                                 struct_traits: HashMap::new(),
                                 derived_display: HashMap::new(),
+                                debug_hook: None,
+                                debug_call_stack: Vec::new(),
                             };
                             let mut acc = init;
                             for val in chunk {
@@ -3231,6 +3320,8 @@ impl Interpreter {
                                 simd_fns: std::collections::HashSet::new(),
                                 struct_traits: HashMap::new(),
                                 derived_display: HashMap::new(),
+                                debug_hook: None,
+                                debug_call_stack: Vec::new(),
                             };
                             interp.call_value(func, vec![val])?;
                             Ok(())

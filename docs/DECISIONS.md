@@ -4,6 +4,48 @@ This file records architectural and language design decisions with rationale. Ne
 
 ---
 
+## 2026-04-02: v2.0.0 — DAP Debugger (Debug Adapter Protocol)
+
+**Decision:** Implement a full Debug Adapter Protocol server (`src/dap/mod.rs`) with a debug hook wired into the tree-walking interpreter.
+
+**Rationale:** DWARF debug info is already emitted in `--compile -g` mode for native binaries. The interpreter, however, has no debugger support. Adding DAP enables VS Code, nvim-dap, and any DAP-compatible editor to set breakpoints, step through code, and inspect variables in interpreted mode — covering the primary development workflow (scripting, REPL-style iteration) that most DS users use. The protocol is JSON-over-stdio, identical in framing to LSP, so no new transport code is needed.
+
+**Implemented:**
+
+1. **`src/dap/mod.rs`** — Full DAP server:
+   - Content-Length framing (identical to LSP wire format)
+   - Handles: `initialize`, `launch`, `setBreakpoints`, `configurationDone`, `threads`, `stackTrace`, `scopes`, `variables`, `continue`, `next`, `stepIn`, `stepOut`, `pause`, `evaluate`, `disconnect`, `terminate`
+   - Events: `initialized`, `stopped`, `output`, `exited`, `terminated`
+   - `DebugState` shared between DAP handler thread and interpreter thread via `Arc<Mutex<>>`
+   - `DebugControl` enum: `Continue`, `StepOver`, `StepIn`, `StepOut`, `Terminate`
+   - `run_debug_session()`: runs full compiler pipeline then interpreter with debug hook attached
+   - Output forwarding: `show()` output forwarded as DAP `output` events to Debug Console
+   - Variable inspection: locals (current scope), globals (outermost scope), type inference from string representation
+
+2. **`src/codegen/mod.rs`** — Debug hook integration:
+   - `debug_hook: Option<Box<dyn FnMut(...)>>` field on `Interpreter`
+   - `debug_call_stack: Vec<(String, u32)>` for stack frame tracking
+   - `set_debug_hook()` public method
+   - `stmt_line()` helper to extract line from any `Stmt` variant
+   - `collect_debug_vars()` collects locals + globals as `Vec<(String, String)>`
+   - Hook called at top of `eval_stmt()` — checks breakpoints and step mode, blocks until DAP resumes
+   - Push/pop `debug_call_stack` in `call_function()` for accurate stack traces
+   - Removed `#[derive(Clone)]` from `Interpreter` (Box<dyn FnMut> is not Clone)
+
+3. **`src/main.rs`** — `--dap` flag added; calls `dap::run_dap_server()`
+
+4. **`src/lib.rs`** — `pub mod dap` exported
+
+5. **`Cargo.toml`** — `serde = { version = "1", features = ["derive"] }` added; version bumped to 2.0.0
+
+**Architecture decision — interpreter-level DAP (not LLVM-level):**
+The DAP server debugs interpreted (`.dsl` script) execution, not compiled native binaries. Native binaries already have DWARF info and can be debugged with lldb/gdb directly. Interpreter-level debugging is more useful for the typical DS workflow where users run scripts interactively. The two complement each other.
+
+**Architecture decision — shared state + spin-wait:**
+Used `Arc<Mutex<DebugState>>` + a spin-wait loop (5ms sleep) in the debug hook rather than channels or condition variables. This keeps the implementation simple and matches the pause/resume semantics of DAP exactly. For the interpreter's typical use case (pausing at breakpoints during interactive debugging), the latency is imperceptible.
+
+---
+
 ## 2026-04-01: v1.9.0 — Pattern Matching Polish
 
 **Decision:** Implement four major pattern matching improvements: struct patterns, guard clauses, or-patterns, and struct destructuring `let`.
