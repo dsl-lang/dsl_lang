@@ -71,7 +71,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y wget lsb-release software-properties-common gnupg
+          sudo apt-get install -y wget lsb-release software-properties-common gnupg gcc
           wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
           chmod +x /tmp/llvm.sh
           sudo /tmp/llvm.sh 18 all
@@ -92,17 +92,16 @@ jobs:
 
       - name: Install LLVM 18 (Windows)
         if: runner.os == 'Windows'
-        id: install-llvm-windows
-        uses: KyleMayes/install-llvm-action@v2
-        with:
-          version: "18"
-          force-version: true
-
-      - name: Set LLVM prefix (Windows)
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $llvmPath = "${{ steps.install-llvm-windows.outputs.llvm-path }}"
+          # Download LLVM 18.1.8 pre-built for Windows from official GitHub releases
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/LLVM-18.1.8-Windows-X64.exe"
+          $installer = "$env:TEMP\llvm-18-setup.exe"
+          Write-Host "Downloading LLVM 18.1.8..."
+          Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
+          Write-Host "Installing LLVM 18.1.8..."
+          Start-Process -FilePath $installer -ArgumentList "/S", "/D=C:\llvm18" -Wait
+          $llvmPath = "C:\llvm18"
           echo "LLVM_SYS_180_PREFIX=$llvmPath" >> $env:GITHUB_ENV
           echo "LLVM_SYS_180_PREFER_STATIC=1" >> $env:GITHUB_ENV
           echo "$llvmPath\bin" >> $env:GITHUB_PATH
