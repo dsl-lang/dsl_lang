@@ -91,27 +91,6 @@ jobs:
           echo "LIBRARY_PATH=${LLVM_PREFIX}/lib" >> $GITHUB_ENV
           echo "LDFLAGS=-L${LLVM_PREFIX}/lib" >> $GITHUB_ENV
 
-      - name: Install libxml2 (Windows — required by LLVM system-libs)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          # LLVM's llvm-config --system-libs includes libxml2 on Windows.
-          # llvm-sys emits cargo:rustc-link-lib=static=xml2 which MSVC resolves
-          # as libxml2s.lib — the vcpkg x64-windows-static naming convention.
-          # GitHub Windows runners have vcpkg at C:\vcpkg.
-          $env:VCPKG_DEFAULT_TRIPLET = "x64-windows-static"
-          vcpkg integrate install
-          vcpkg install libxml2:x64-windows-static
-          $libDir = "C:\vcpkg\installed\x64-windows-static\lib"
-          if (-not (Test-Path "$libDir\libxml2s.lib")) {
-            Write-Error "libxml2s.lib not found at $libDir — vcpkg install may have failed"
-            Get-ChildItem "C:\vcpkg\installed" -Recurse -Filter "*.lib" | Where-Object { $_.Name -like "*xml*" }
-            exit 1
-          }
-          Write-Host "Found libxml2s.lib at $libDir"
-          # Prepend to LIB so MSVC linker finds it before any system paths
-          echo "LIB=$libDir;$env:LIB" >> $env:GITHUB_ENV
-
       - name: Install LLVM 21 (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -132,9 +111,23 @@ jobs:
             exit 1
           }
           Write-Host "LLVM installed at: $llvmPath"
+          # llvm-config --system-libs on Windows emits -lxml2, which llvm-sys translates
+          # to cargo:rustc-link-lib=static=xml2. MSVC resolves static=xml2 as libxml2s.lib
+          # (the 's' suffix is MSVC's static-lib convention). The LLVM tarball ships
+          # libxml2.lib (no suffix) so we copy it under the expected name.
+          $libDir = "$llvmPath\lib"
+          if (Test-Path "$libDir\libxml2.lib") {
+            Copy-Item "$libDir\libxml2.lib" "$libDir\libxml2s.lib"
+            Write-Host "Created libxml2s.lib from libxml2.lib"
+          } else {
+            Write-Warning "libxml2.lib not found in LLVM tarball — listing xml-related libs:"
+            Get-ChildItem $libDir -Filter "*xml*"
+          }
           echo "LLVM_SYS_211_PREFIX=$llvmPath"   >> $env:GITHUB_ENV
           echo "LLVM_SYS_211_PREFER_STATIC=1"     >> $env:GITHUB_ENV
           echo "$llvmPath\bin"                    >> $env:GITHUB_PATH
+          # Add LLVM lib dir to LIB so the MSVC linker finds libxml2s.lib
+          echo "LIB=$libDir;$env:LIB"             >> $env:GITHUB_ENV
 
       # ── Set runtime library path so compiled test binaries can find libLLVM ──
       - name: Set LLVM library path (Ubuntu)
