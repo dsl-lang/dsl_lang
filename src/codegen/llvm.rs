@@ -221,6 +221,7 @@ fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut Vec<String>, free: &mut Vec<S
             for s in &body.stmts { collect_free_vars_stmt(s, bound, free); }
         }
         Stmt::Break(_) | Stmt::Continue(_) => {}
+        Stmt::LetPattern { .. } => {}
     }
 }
 
@@ -260,6 +261,7 @@ fn body_uses_float(stmts: &[Stmt]) -> bool {
             expr_has_float(iter) || body_uses_float(&body.stmts)
         }
         Stmt::Break(_) | Stmt::Continue(_) => false,
+        Stmt::LetPattern { .. } => false,
     })
 }
 
@@ -329,6 +331,7 @@ fn param_used_as_array(
             Stmt::For { iter, body, .. } =>
                 expr_uses_as_array(name, iter, known) || stmts_use_as_array(name, &body.stmts, known),
             Stmt::Break(_) | Stmt::Continue(_) => false,
+            Stmt::LetPattern { .. } => false,
         })
     }
     stmts_use_as_array(param_name, stmts, known_array_fns)
@@ -457,6 +460,7 @@ fn param_is_indexed(param_name: &str, stmts: &[Stmt]) -> bool {
             Stmt::For { iter, body, .. } =>
                 expr_indexed(name, iter) || body.stmts.iter().any(|s| stmt_indexed(name, s)),
             Stmt::Break(_) | Stmt::Continue(_) => false,
+            Stmt::LetPattern { .. } => false,
         }
     }
     stmts.iter().any(|s| stmt_indexed(param_name, s))
@@ -1220,6 +1224,7 @@ impl<'ctx> Compiler<'ctx> {
                     }
                 }
                 Annotation::Unknown(_) => {}
+                Annotation::Derive(_) => {}
             }
         }
 
@@ -1480,6 +1485,7 @@ impl<'ctx> Compiler<'ctx> {
                 Stmt::Break(span) => Some(span),
                 Stmt::Continue(span) => Some(span),
                 Stmt::Expr(expr) => Some(expr_span(expr)),
+                Stmt::LetPattern { span, .. } => Some(span),
             };
             if let Some(span) = span_opt {
                 self.set_debug_location(span);
@@ -1716,6 +1722,12 @@ impl<'ctx> Compiler<'ctx> {
                 } else {
                     Err(cg_err("continue outside of loop"))
                 }
+            }
+
+            // LetPattern (struct destructuring let) — not yet lowered to LLVM IR;
+            // fall through as a no-op unit value so the build compiles cleanly.
+            Stmt::LetPattern { .. } => {
+                Ok(TypedValue { val: self.i64_type().const_int(0, false).into(), ty: ValType::Unit })
             }
         }
     }
@@ -2728,6 +2740,14 @@ impl<'ctx> Compiler<'ctx> {
                     self.pop_scope();
 
                     self.builder.position_at_end(else_bb);
+                }
+
+                // Struct patterns and or-patterns are not yet lowered to LLVM IR;
+                // treat them as non-matching (fall through to next arm / merge block).
+                Pattern::Struct { .. } | Pattern::Or(_, _, _) => {
+                    let skip_bb = self.context.append_basic_block(fn_val, &format!("match_skip_{}", i));
+                    self.builder.build_unconditional_branch(skip_bb).unwrap();
+                    self.builder.position_at_end(skip_bb);
                 }
             }
         }
