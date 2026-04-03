@@ -43,13 +43,13 @@ jobs:
             target: x86_64-apple-darwin
             variant: full
 
-          # ── Windows x86_64 ────────────────────────────────────────────────
+          # ── Windows x86_64 (base only) ────────────────────────────────────
+          # The full (LLVM) variant is not built on Windows: the official LLVM
+          # prebuilt tarball omits several backends (Mips, Sparc, AMDGPU, etc.)
+          # that inkwell references unconditionally, causing LNK2019 errors.
           - runner: windows-2022
             target: x86_64-pc-windows-msvc
             variant: base
-          - runner: windows-2022
-            target: x86_64-pc-windows-msvc
-            variant: full
 
     steps:
       - uses: actions/checkout@v4
@@ -89,23 +89,6 @@ jobs:
           echo "LLVM_SYS_211_PREFIX=${LLVM_PREFIX}" >> $GITHUB_ENV
           echo "LIBRARY_PATH=${LLVM_PREFIX}/lib" >> $GITHUB_ENV
           echo "LLVM_SYS_211_PREFER_STATIC=1" >> $GITHUB_ENV
-
-      - name: Install LLVM 21 (Windows, full)
-        if: matrix.variant == 'full' && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $url      = "https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.2/LLVM-21.1.2-win64.exe"
-          $installer = "$env:TEMP\LLVM-21.1.2-win64.exe"
-          Write-Host "Downloading LLVM 21.1.2..."
-          $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
-          Write-Host "Installing LLVM 21.1.2..."
-          Start-Process -FilePath $installer -ArgumentList "/S" -Wait
-          # NSIS ignores /D= in silent mode; LLVM installs to its default path
-          $llvmPath = "C:\Program Files\LLVM"
-          echo "LLVM_SYS_211_PREFIX=$llvmPath"      >> $env:GITHUB_ENV
-          echo "$llvmPath\bin"                       >> $env:GITHUB_PATH
-          echo "LLVM_SYS_211_PREFER_STATIC=1"        >> $env:GITHUB_ENV
 
       # ── Build ─────────────────────────────────────────────────────────────
       - name: Build (base — no LLVM)

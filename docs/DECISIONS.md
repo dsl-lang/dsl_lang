@@ -4,6 +4,30 @@ This file records architectural and language design decisions with rationale. Ne
 
 ---
 
+## 2026-04-03: Exclude Windows from LLVM full build in CI and release
+
+**Decision:** Remove `windows-latest` from the `test-full` CI matrix and remove the Windows `full` variant from the release matrix. Windows remains in the base (no LLVM) build matrix.
+
+**Rationale:** The official LLVM prebuilt tarball for Windows (clang+llvm-*-x86_64-pc-windows-msvc) does not include many LLVM backend libraries (Mips, Lanai, Sparc, MSP430, XCore, AMDGPU, Hexagon, PowerPC, SystemZ, LoongArch). However, inkwell's compiled object file (`cgu.13`) contains call sites to all of these backend initializers unconditionally, regardless of which `target-*` features are selected in Cargo.toml. The MSVC linker cannot resolve these 55 symbols → LNK1120 fatal error. This is a fundamental limitation of how inkwell and llvm-sys interact with partial LLVM distributions on Windows. Building LLVM from source on Windows CI would take 2+ hours per run. The base (interpreter-only) build fully covers Windows correctness; LLVM codegen is primarily a Linux/macOS feature.
+
+**What changed:**
+- `.github/workflows/ci.yml`: `test-full` matrix reduced from `[ubuntu-latest, macos-latest, windows-latest]` to `[ubuntu-latest, macos-latest]`. Removed Windows-specific LLVM install and vcpkg steps.
+- `.github/workflows/release.yml`: Removed `windows-2022 / full` matrix entry. Removed Windows LLVM install step.
+
+---
+
+## 2026-04-03: Restrict inkwell target features to eliminate unresolved LLVM backend symbols
+
+**Decision:** Replace `features = ["llvm21-1"]` on inkwell with `features = ["llvm21-1", "target-x86", "target-aarch64", "target-arm", "target-nvptx"]`, and replace `Target::initialize_all()` with `Target::initialize_native()` in `write_object_file` and `optimize`.
+
+**Rationale:** inkwell's default when no `target-*` features are specified is `target-all`, which pulls in all LLVM target backends (Mips, Sparc, Hexagon, PowerPC, LoongArch, XCore, MSP430, etc.). This caused 55 LNK2019 unresolved external symbol errors on Windows because the linker required `LLVMMipsCodeGen.lib`, `LLVMSparcCodeGen.lib`, etc. — backend libs that exist in the tarball but weren't all being linked. We only ever compile for the native host (x86/ARM) and NVPTX (GPU). Restricting to just those targets eliminates the entire class of cross-target linker errors across all platforms.
+
+**What changed:**
+- `Cargo.toml`: inkwell features now explicitly list `target-x86`, `target-aarch64`, `target-arm`, `target-nvptx` instead of defaulting to `target-all`.
+- `src/codegen/llvm.rs`: `Target::initialize_all()` → `Target::initialize_native()` in `write_object_file` and `optimize` (we only ever target the host machine from these paths).
+
+---
+
 ## 2026-04-03: Fix Windows LLVM CI — correct download URL, fix transitive link deps
 
 **Decision:** Two fixes to Windows CI for LLVM 21:

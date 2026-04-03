@@ -41,14 +41,19 @@ jobs:
       - name: Verify --version works
         run: cargo run -- --version
 
-  # ── Job 2: Full build (with LLVM) — slower, one platform per OS ──────────
+  # ── Job 2: Full build (with LLVM) — Linux and macOS only ─────────────────
+  # Windows is excluded: the official LLVM prebuilt tarball for Windows does
+  # not include Mips, Lanai, Sparc, MSP430, XCore, AMDGPU, Hexagon, PowerPC,
+  # SystemZ, or LoongArch backends, but inkwell's object file references their
+  # initializer symbols unconditionally, causing 55 LNK2019 errors.
+  # The base build (no LLVM) already covers Windows correctness.
   test-full:
     name: Test full build (LLVM) on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest]
 
     steps:
       - uses: actions/checkout@v4
@@ -90,89 +95,6 @@ jobs:
           echo "LLVM_SYS_211_PREFER_STATIC=1" >> $GITHUB_ENV
           echo "LIBRARY_PATH=${LLVM_PREFIX}/lib" >> $GITHUB_ENV
           echo "LDFLAGS=-L${LLVM_PREFIX}/lib" >> $GITHUB_ENV
-
-      - name: Install LLVM 21 (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          # The official clang+llvm tarball DOES contain static component libs
-          # (LLVMCore.lib, LLVMSupport.lib, etc.) — but LLVMSupport.lib has transitive
-          # deps on libxml2 and zlib which are NOT in the tarball. Those are handled in
-          # the next step. The '+' in the filename is percent-encoded as '%2B' to ensure
-          # correct HTTP delivery (a literal '+' can be decoded as a space by some layers).
-          $url      = "https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.2/clang%2Bllvm-21.1.2-x86_64-pc-windows-msvc.tar.xz"
-          $archive  = "$env:TEMP\llvm-21.tar.xz"
-          $llvmPath = "C:\llvm-21"
-          Write-Host "Downloading LLVM 21.1.2..."
-          $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest -Uri $url -OutFile $archive -UseBasicParsing
-          $size = (Get-Item $archive).Length
-          Write-Host "Download complete. Archive size: $size bytes"
-          if ($size -lt 100MB) {
-            Write-Error "Archive too small ($size bytes) — download likely failed or incomplete."
-            exit 1
-          }
-          Write-Host "Extracting..."
-          New-Item -ItemType Directory -Force -Path $llvmPath | Out-Null
-          tar -xf $archive -C $llvmPath --strip-components=1
-          if ($LASTEXITCODE -ne 0) { Write-Error "tar extraction failed"; exit 1 }
-          if (-not (Test-Path "$llvmPath\bin\llvm-config.exe")) {
-            Write-Error "llvm-config.exe not found — extraction likely failed."
-            exit 1
-          }
-          Write-Host "LLVM installed at: $llvmPath"
-          echo "LLVM_SYS_211_PREFIX=$llvmPath" >> $env:GITHUB_ENV
-          echo "$llvmPath\bin"                 >> $env:GITHUB_PATH
-
-      - name: Provide transitive LLVM deps for MSVC linker (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          # LLVMSupport.lib (pulled in by llvm-sys) has transitive deps on libxml2
-          # and zlib — neither is in the LLVM tarball. llvm-sys emits:
-          #   cargo:rustc-link-lib=static=xml2   -> linker looks for libxml2s.lib
-          #   cargo:rustc-link-lib=static=z      -> linker looks for zlib.lib / libz.lib
-          # Strategy:
-          #   1. Install libxml2 and zlib via vcpkg (pre-installed on windows-latest).
-          #   2. Write .cargo/config.toml with rustflags pointing at vcpkg's static libs.
-          #   3. Also create libxml2s.lib alias in the LLVM lib dir as a belt-and-suspenders
-          #      fallback (MSVC static convention adds 's' suffix for static libs).
-          $ErrorActionPreference = 'Stop'
-          $llvmLib   = "C:\llvm-21\lib"
-          $vcpkgRoot = $env:VCPKG_INSTALLATION_ROOT
-
-          Write-Host "Installing libxml2 and zlib via vcpkg..."
-          vcpkg install libxml2:x64-windows-static zlib:x64-windows-static --disable-metrics
-          $vcpkgLib = "$vcpkgRoot\installed\x64-windows-static\lib"
-          Write-Host "vcpkg lib dir: $vcpkgLib"
-
-          # MSVC static lib naming: llvm-sys emits 'xml2' -> linker wants 'libxml2s.lib'
-          # vcpkg names it 'libxml2.lib' — create the alias
-          if ((Test-Path "$vcpkgLib\libxml2.lib") -and -not (Test-Path "$vcpkgLib\libxml2s.lib")) {
-            Copy-Item "$vcpkgLib\libxml2.lib" "$vcpkgLib\libxml2s.lib"
-            Write-Host "Aliased vcpkg libxml2.lib -> libxml2s.lib"
-          }
-
-          # Belt-and-suspenders: also alias in the LLVM lib dir if present there
-          if ((Test-Path "$llvmLib\libxml2.lib") -and -not (Test-Path "$llvmLib\libxml2s.lib")) {
-            Copy-Item "$llvmLib\libxml2.lib" "$llvmLib\libxml2s.lib"
-            Write-Host "Aliased LLVM libxml2.lib -> libxml2s.lib"
-          }
-
-          Write-Host "=== Libs available ==="
-          Get-ChildItem $vcpkgLib -Filter "*xml*"
-          Get-ChildItem $vcpkgLib -Filter "*zlib*" -ErrorAction SilentlyContinue
-          Get-ChildItem $vcpkgLib -Filter "zlib*"  -ErrorAction SilentlyContinue
-
-          # Write .cargo/config.toml pointing the linker at both lib dirs.
-          # NOT cached — rewritten every run so cache replays still work.
-          $fwdLlvm   = $llvmLib  -replace '\\', '/'
-          $fwdVcpkg  = $vcpkgLib -replace '\\', '/'
-          New-Item -ItemType Directory -Force -Path ".cargo" | Out-Null
-          '[target.x86_64-pc-windows-msvc]'                              | Set-Content  ".cargo\config.toml"
-          "rustflags = [`"-L`", `"$fwdLlvm`", `"-L`", `"$fwdVcpkg`"]"  | Add-Content  ".cargo\config.toml"
-          Write-Host "Wrote .cargo/config.toml with -L $fwdLlvm -L $fwdVcpkg"
 
       # ── Set runtime library path so compiled test binaries can find libLLVM ──
       - name: Set LLVM library path (Ubuntu)
