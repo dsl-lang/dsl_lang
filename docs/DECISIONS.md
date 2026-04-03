@@ -4,6 +4,30 @@ This file records architectural and language design decisions with rationale. Ne
 
 ---
 
+## 2026-04-03: Fix Windows LLVM CI — correct download URL, fix transitive link deps
+
+**Decision:** Two fixes to Windows CI for LLVM 21:
+1. Percent-encode `+` as `%2B` in the tarball URL; add `$ErrorActionPreference = 'Stop'` and a 100 MB size guard so download failures are caught immediately rather than producing a misleading "No suitable version of LLVM was found" from cargo.
+2. Replace the `libxml2s.lib` stub step with a real `vcpkg install libxml2:x64-windows-static zlib:x64-windows-static` step, and add both the LLVM lib dir and the vcpkg lib dir to `rustflags -L` via `.cargo/config.toml`.
+
+**Rationale:** The official `clang+llvm` Windows tarball **does** contain full static LLVM component libs (LLVMCore.lib, LLVMSupport.lib etc.), so the download itself was always the right approach. The actual link failures come from `LLVMSupport.lib`'s transitive dependencies on `libxml2` and `zlib`, which are not in the tarball. `LLVM_SYS_211_PREFER_STATIC` is not a recognized env var in llvm-sys — linking mode is controlled by Cargo features only. vcpkg is pre-installed on `windows-latest` GitHub runners and is the correct way to provide these system deps.
+
+**What changed:**
+- `.github/workflows/ci.yml`: URL `+` → `%2B`; `$ErrorActionPreference = 'Stop'`; size check; "Provide libxml2s.lib" step replaced with "Provide transitive LLVM deps" step using vcpkg for libxml2 + zlib + libxml2s.lib alias.
+
+---
+
+## 2026-04-03: Fix Ubuntu LLVM test failure — add -fPIC to compile_to_binary linker command
+
+**Decision:** Add `-fPIC` flag to the `cc` subprocess in `compile_to_binary` (src/codegen/llvm.rs) so that inline-compiled C runtime sources (`gc.c`, `cuda_launch.c`) use PIC-compatible relocations.
+
+**Rationale:** Ubuntu 17.10+ defaults to PIE (Position Independent Executable) binaries. The PIE linker rejects `R_X86_64_32` absolute relocations in any input object file. The LLVM-generated `.o` already used `RelocMode::PIC`, but `gc.c` and `cuda_launch.c` were compiled inline by the `cc` subprocess without `-fPIC`, producing absolute relocations that the linker rejected with "can not be used when making a PIE object". Adding `-fPIC` ensures all compiled C sources produce PIC-compatible relocations. This is a no-op on macOS (PIC is default) and Windows (MSVC ignores unknown flags).
+
+**What changed:**
+- `src/codegen/llvm.rs`: added `.arg("-fPIC")` before `-fPIE` in `compile_to_binary`.
+
+---
+
 ## 2026-04-03: Fix Windows CI linker error — install libxml2 via vcpkg
 
 **Decision:** Add a `vcpkg install libxml2:x64-windows-static` step before the LLVM install in the `test-full` CI job on Windows, and prepend the vcpkg static lib directory to the `LIB` environment variable.

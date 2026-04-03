@@ -3082,7 +3082,9 @@ impl<'ctx> Compiler<'ctx> {
             });
 
         // Link with system linker, including GC runtime.
-        // Use -fPIE/-pie so the linker is happy on Linux (Ubuntu defaults to PIE).
+        // Use -fPIC so any .c sources compiled inline (gc.c, cuda_launch.c) use PIC relocations,
+        // which is required on Ubuntu/Linux where the linker defaults to PIE executables.
+        // R_X86_64_32 (absolute) relocations are rejected by the PIE linker — -fPIC prevents them.
         // Pass -g when debug info is enabled so the linker preserves DWARF sections.
         let mut cmd = std::process::Command::new("cc");
         cmd.arg(&obj_path)
@@ -3091,6 +3093,7 @@ impl<'ctx> Compiler<'ctx> {
             cmd.arg(cs);
         }
         cmd.arg("-O2")   // -O3 + -march=native can miscompile on some CI VMs
+            .arg("-fPIC")  // compile inline .c sources with PIC relocations (required for PIE on Linux)
             .arg("-fPIE")
             .arg("-pie");
         if self.debug_enabled {
