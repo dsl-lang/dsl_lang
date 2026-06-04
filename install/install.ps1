@@ -1,7 +1,7 @@
 # DSL-Lang installer for Windows (PowerShell)
 #
 # Usage:
-#   irm https://raw.githubusercontent.com/samantsagar/dsl_language/main/install/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/dsl-lang/dsl-lang/main/install/install.ps1 | iex
 #
 # Options (set as environment variables before running):
 #   $env:DSL_LANG_VERSION = "1.2.0"              Install a specific version (default: latest)
@@ -10,7 +10,7 @@
 
 $ErrorActionPreference = 'Stop'
 
-$REPO         = "https://github.com/samantsagar/dsl_language"
+$REPO         = "https://github.com/dsl-lang/dsl-lang"
 $Version      = if ($env:DSL_LANG_VERSION) { $env:DSL_LANG_VERSION } else { "latest" }
 $InstallDir   = if ($env:DSL_LANG_INSTALL_DIR) { $env:DSL_LANG_INSTALL_DIR } else { "$env:LOCALAPPDATA\dsl-lang" }
 $BinDir       = "$InstallDir\bin"
@@ -31,7 +31,7 @@ Write-Host ""
 if ($Version -eq "latest") {
   Write-Info "Fetching latest version..."
   try {
-    $response = Invoke-RestMethod "https://api.github.com/repos/samantsagar/dsl_language/releases/latest"
+    $response = Invoke-RestMethod "https://api.github.com/repos/dsl-lang/dsl-lang/releases/latest"
     $Version  = $response.tag_name.TrimStart('v')
     Write-Info "Latest version: v$Version"
   } catch {
@@ -86,6 +86,13 @@ try {
   New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
   Get-ChildItem $ExtractedBin.DirectoryName -Filter "*.exe" | Copy-Item -Destination $BinDir
 
+  # Create 'dsl.exe' as a short alias for 'dsl-lang.exe'
+  $dslLangExe = "$BinDir\dsl-lang.exe"
+  $dslExe     = "$BinDir\dsl.exe"
+  if ((Test-Path $dslLangExe) -and -not (Test-Path $dslExe)) {
+    Copy-Item $dslLangExe $dslExe
+  }
+
   Write-Success "Binaries installed to $BinDir"
 
   # ── Add to PATH ──────────────────────────────────────────────────────────────
@@ -107,9 +114,10 @@ Write-Success "DSL-Lang v$Version installed!"
 Write-Host ""
 Write-Host "  Open a new terminal window, then run:" -ForegroundColor White
 Write-Host ""
-Write-Host "    dsl-lang --version" -ForegroundColor Yellow
-Write-Host "    dsl-lang              # start the REPL" -ForegroundColor Yellow
-Write-Host "    dsl-lang script.dsl   # run a script" -ForegroundColor Yellow
+Write-Host "    dsl --version" -ForegroundColor Yellow
+Write-Host "    dsl              # start the REPL" -ForegroundColor Yellow
+Write-Host "    dsl script.dsl   # run a script" -ForegroundColor Yellow
+Write-Host "    dsl-lang         # also works (full name)" -ForegroundColor Yellow
 Write-Host ""
 if (-not $Full) {
   Write-Host "  To enable native compilation (--compile):" -ForegroundColor White

@@ -3005,7 +3005,8 @@ impl<'ctx> Compiler<'ctx> {
     }
 
     pub fn write_object_file(&self, path: &Path) -> CgResult<()> {
-        Target::initialize_all(&InitializationConfig::default());
+        Target::initialize_native(&InitializationConfig::default())
+            .map_err(|e| cg_err(format!("failed to initialize native target: {e}")))?;
 
         let triple = TargetMachine::get_default_triple();
         let target = Target::from_triple(&triple)
@@ -3028,7 +3029,7 @@ impl<'ctx> Compiler<'ctx> {
     }
 
     pub fn optimize(&self) {
-        Target::initialize_all(&InitializationConfig::default());
+        let _ = Target::initialize_native(&InitializationConfig::default());
         let triple = TargetMachine::get_default_triple();
         let target = Target::from_triple(&triple).unwrap();
 

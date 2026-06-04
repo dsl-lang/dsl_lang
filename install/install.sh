@@ -2,7 +2,7 @@
 # DSL-Lang installer for macOS and Linux
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/samantsagar/dsl_language/main/install/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/dsl-lang/dsl-lang/main/install/install.sh | sh
 #
 # Options (set as environment variables before piping):
 #   DSL_LANG_VERSION=1.2.0   Install a specific version (default: latest)
@@ -12,7 +12,7 @@
 
 set -euo pipefail
 
-REPO="https://github.com/samantsagar/dsl_language"
+REPO="https://github.com/dsl-lang/dsl-lang"
 VERSION="${DSL_LANG_VERSION:-latest}"
 INSTALL_DIR="${DSL_LANG_INSTALL_DIR:-$HOME/.dsl-lang}"
 BIN_DIR="$INSTALL_DIR/bin"
@@ -51,7 +51,7 @@ done
 # ── Resolve version ───────────────────────────────────────────────────────────
 if [ "$VERSION" = "latest" ]; then
   info "Fetching latest version..."
-  VERSION=$(curl -sf "https://api.github.com/repos/samantsagar/dsl_language/releases/latest" \
+  VERSION=$(curl -sf "https://api.github.com/repos/dsl-lang/dsl-lang/releases/latest" \
     | grep '"tag_name"' \
     | sed 's/.*"v\([^"]*\)".*/\1/') \
     || err "Could not fetch latest version from GitHub. Set DSL_LANG_VERSION=x.y.z to install a specific version."
@@ -112,6 +112,11 @@ EXTRACTED_DIR=$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d | head -1)
 cp "$EXTRACTED_DIR/bin/"* "$BIN_DIR/" 2>/dev/null || true
 chmod +x "$BIN_DIR"/dsl-lang "$BIN_DIR"/dsl-pkg 2>/dev/null || true
 
+# Create 'dsl' as a short alias for 'dsl-lang'
+if [ -f "$BIN_DIR/dsl-lang" ] && [ ! -e "$BIN_DIR/dsl" ]; then
+  ln -s "$BIN_DIR/dsl-lang" "$BIN_DIR/dsl"
+fi
+
 success "Binaries installed to $BIN_DIR"
 
 # ── PATH setup ────────────────────────────────────────────────────────────────
@@ -156,9 +161,10 @@ success "DSL-Lang v${VERSION} installed!"
 echo ""
 echo "  ${BOLD}Restart your terminal${RESET}, then run:"
 echo ""
-echo "    dsl-lang --version"
-echo "    dsl-lang              # start the REPL"
-echo "    dsl-lang script.dsl   # run a script"
+echo "    dsl --version"
+echo "    dsl              # start the REPL"
+echo "    dsl script.dsl   # run a script"
+echo "    dsl-lang         # also works (full name)"
 echo ""
 if [ "$FULL" != "1" ]; then
   echo "  To also enable native compilation (--compile):"

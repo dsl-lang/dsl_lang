@@ -1,3 +1,8 @@
+// DSL-Lang — A programming language for Data Science and Machine Learning
+// Copyright (C) 2026 Samant Sagar
+// SPDX-License-Identifier: AGPL-3.0-only
+// Commercial licenses available — see LICENSE-COMMERCIAL.md
+
 mod lexer;
 mod ast;
 mod parser;

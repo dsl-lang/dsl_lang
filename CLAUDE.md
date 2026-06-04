@@ -23,6 +23,17 @@ Never skip documentation updates. They are as important as the code changes them
 
 ---
 
+## Research Paper Rule
+
+**IMPORTANT:** The `research_paper/` folder is **local-only** and must **never be committed or pushed** to the repository.
+
+- Never `git add research_paper/` or any file inside it
+- Never include `research_paper/` in any commit
+- It is already (or must be) listed in `.gitignore`
+- This folder contains unpublished academic work — treat it as private at all times
+
+---
+
 ## Commit Message Rule
 
 **IMPORTANT:** Never include `Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>` (or any Claude/Anthropic co-author line) in any commit message. Keep commit messages clean with just the subject and body.

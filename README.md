@@ -48,7 +48,7 @@ show(w_new)   # → 1.04
 ### macOS / Linux — one line
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/samantsagar/dsl_language/main/install/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/dsl-lang/dsl-lang/main/install/install.sh | sh
 ```
 
 Restart your terminal, then:
@@ -61,10 +61,10 @@ dsl-lang             # start the REPL
 ### Windows
 
 ```powershell
-irm https://raw.githubusercontent.com/samantsagar/dsl_language/main/install/install.ps1 | iex
+irm https://raw.githubusercontent.com/dsl-lang/dsl-lang/main/install/install.ps1 | iex
 ```
 
-Or download the `.exe` installer from the [Releases page](https://github.com/samantsagar/dsl_language/releases).
+Or download the `.exe` installer from the [Releases page](https://github.com/dsl-lang/dsl-lang/releases).
 
 ### Package managers
 
@@ -84,7 +84,7 @@ choco install dsl-lang
 The base install covers the REPL and interpreter. For native LLVM compilation:
 
 ```bash
-DSL_LANG_FULL=1 curl -fsSL https://raw.githubusercontent.com/samantsagar/dsl_language/main/install/install.sh | sh
+DSL_LANG_FULL=1 curl -fsSL https://raw.githubusercontent.com/dsl-lang/dsl-lang/main/install/install.sh | sh
 ```
 
 ---
@@ -408,7 +408,7 @@ dsl-lang --doc script.dsl --html -o docs.html
 Requires: [Rust](https://rustup.rs/) 1.70+
 
 ```bash
-git clone https://github.com/samantsagar/dsl_language.git
+git clone https://github.com/dsl-lang/dsl-lang.git
 cd dsl_language
 
 # Base build (REPL + interpreter, no LLVM needed)

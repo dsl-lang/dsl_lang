@@ -1,3 +1,31 @@
 /target
 .DS_Store
 **/.DS_Store
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Research paper — local only, never commit
+research_paper/
+
+# Internal documentation — launch planning, strategy, confidential info
+# These are for internal use only and should not be in the public repository
+others/
+
+# Internal planning & decision documents (Week 1 temporary)
+GITHUB_ORG_RECOMMENDATION.md
+WEEK1_*.md
+
+# Commercial license (not part of open-source release)
+LICENSE-COMMERCIAL.md
+
+# Draft release notes (use docs/product/CHANGELOG.md instead)
+RELEASE_NOTES_*.md
+
+# Docker/CI temporary files
+ci-*.dockerfile
+
+# Scripts folder (internal build scripts)
+scripts/

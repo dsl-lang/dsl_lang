@@ -34,6 +34,9 @@ Section "DSL-Lang (required)" SecMain
   File "dsl-lang.exe"
   File /nonfatal "dsl-pkg.exe"
 
+  ; 'dsl.exe' — short alias so users can type 'dsl script.dsl' instead of 'dsl-lang script.dsl'
+  CopyFiles "$INSTDIR\bin\dsl-lang.exe" "$INSTDIR\bin\dsl.exe"
+
   ; Write uninstaller
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
@@ -63,6 +66,7 @@ Section "Uninstall"
   ; Remove binaries
   Delete "$INSTDIR\bin\dsl-lang.exe"
   Delete "$INSTDIR\bin\dsl-pkg.exe"
+  Delete "$INSTDIR\bin\dsl.exe"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir  "$INSTDIR\bin"
   RMDir  "$INSTDIR"
