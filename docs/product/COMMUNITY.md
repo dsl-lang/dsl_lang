@@ -7,7 +7,7 @@
 ## 🤝 How to Contribute
 
 ### Report Issues
-Found a bug? Have a feature request? [Open an issue on GitHub](https://github.com/dsl-lang/dsl-lang/issues).
+Found a bug? Have a feature request? [Open an issue on GitHub](https://github.com/samantsagar/dsl_language/issues).
 
 **Before opening an issue:**
 - Check if it's already been reported
@@ -37,7 +37,7 @@ Documentation improvements are welcome and count as contributions!
 ## 💬 Get Help
 
 ### GitHub Discussions
-[Ask questions and share ideas](https://github.com/dsl-lang/dsl-lang/discussions) on GitHub Discussions. This is the best place for:
+[Ask questions and share ideas](https://github.com/samantsagar/dsl_language/discussions) on GitHub Discussions. This is the best place for:
 - Usage questions
 - Feature proposals
 - Design discussions
@@ -50,7 +50,7 @@ Documentation improvements are welcome and count as contributions!
 - **Announcements** — Release news and updates
 
 ### Discord Community
-[Join our Discord server](https://discord.gg/dsl-lang) to chat with other users and developers.
+[Join our Discord server](https://discord.gg/dsllang) to chat with other users and developers.
 
 **Channels:**
 - `#general` — General discussion
@@ -60,7 +60,7 @@ Documentation improvements are welcome and count as contributions!
 - `#announcements` — Release announcements
 
 ### Email
-Questions? Reach out to us at: hello@dsl-lang.dev (contact form coming soon)
+Questions? Reach out to us at: hello@dsl-lang.dev
 
 ---
 
@@ -127,9 +127,8 @@ All contributions, no matter how small, are valued and appreciated.
 
 | Platform | Link | Purpose |
 |---|---|---|
-| **GitHub** | [dsl-lang/dsl-lang](https://github.com/dsl-lang/dsl-lang) | Code, issues, discussions |
-| **Discord** | [discord.gg/dsl-lang](https://discord.gg/dsl-lang) | Real-time chat |
-| **Twitter** | [@dsl_lang](https://twitter.com/dsl_lang) | News & updates |
+| **GitHub** | [samantsagar/dsl_language](https://github.com/samantsagar/dsl_language) | Code, issues, discussions |
+| **Discord** | [discord.gg/dsllang](https://discord.gg/dsllang) | Real-time chat |
 | **Email** | hello@dsl-lang.dev | Contact us |
 
 ---
@@ -138,8 +137,8 @@ All contributions, no matter how small, are valued and appreciated.
 
 ### Getting the Code
 ```bash
-git clone https://github.com/dsl-lang/dsl-lang.git
-cd dsl-lang
+git clone https://github.com/samantsagar/dsl_language.git
+cd dsl_language
 cargo build --release
 cargo test
 ```
@@ -169,10 +168,10 @@ cargo test
 
 ## 📊 Community Stats
 
-- **GitHub Stars:** [See here](https://github.com/dsl-lang/dsl-lang)
-- **Contributors:** [See contributors page](https://github.com/dsl-lang/dsl-lang/graphs/contributors)
-- **Active Issues:** [See issues](https://github.com/dsl-lang/dsl-lang/issues)
-- **Discussions:** [See discussions](https://github.com/dsl-lang/dsl-lang/discussions)
+- **GitHub Stars:** [See here](https://github.com/samantsagar/dsl_language)
+- **Contributors:** [See contributors page](https://github.com/samantsagar/dsl_language/graphs/contributors)
+- **Active Issues:** [See issues](https://github.com/samantsagar/dsl_language/issues)
+- **Discussions:** [See discussions](https://github.com/samantsagar/dsl_language/discussions)
 
 ---
 
