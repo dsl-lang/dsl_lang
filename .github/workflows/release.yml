@@ -277,7 +277,7 @@ jobs:
 
             **Quickest (macOS/Linux):**
             ```bash
-            curl -fsSL https://raw.githubusercontent.com/dsl-lang/dsl-lang/main/install/install.sh | sh
+            curl -fsSL https://raw.githubusercontent.com/dsl-lang/dsl_lang/main/install/install.sh | sh
             ```
 
             **Windows:** Download the `*-windows-x64-setup.exe` installer below.

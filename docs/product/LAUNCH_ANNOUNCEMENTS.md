@@ -14,7 +14,7 @@
 
 ## GitHub Release Notes
 
-**Location:** GitHub Releases → v2.0.0 auto-generated release
+**Location:** https://github.com/dsl-lang/dsl_lang/releases/tag/v2.0.0
 
 **Format:** Already handled by GitHub Actions workflow in `.github/workflows/release.yml`
 
@@ -110,9 +110,9 @@ This release wouldn't be possible without:
 
 ## Join Us
 
-- 💬 **GitHub Discussions:** [Ask questions](https://github.com/dsl-lang/dsl-lang/discussions)
+- 💬 **GitHub Discussions:** [Ask questions](https://github.com/dsl-lang/dsl_lang/discussions)
 - 🐦 **Discord:** [Join the community](https://discord.gg/dsllang) (launching this week)
-- 🔗 **GitHub:** [dsl-lang/dsl-lang](https://github.com/dsl-lang/dsl-lang)
+- 🔗 **GitHub:** [dsl-lang/dsl_lang](https://github.com/dsl-lang/dsl_lang)
 
 Happy debugging! 🐛✨
 ```
@@ -134,7 +134,7 @@ All in VS Code, Neovim, or any editor that speaks DAP.
 
 10.6x faster than Python. 16.4x faster than JavaScript.
 
-🔗 github.com/dsl-lang/dsl-lang
+🔗 github.com/dsl-lang/dsl_lang
 ```
 
 **Post 2 (Thread):**
@@ -158,7 +158,7 @@ brew install dsl-lang
 
 Then open a .dsl file in VS Code, set breakpoints, and debug!
 
-Docs: github.com/dsl-lang/dsl-lang
+Docs: github.com/dsl-lang/dsl_lang
 Discord: discord.gg/dsllang 🚀
 ```
 
@@ -470,11 +470,11 @@ Good-first-issue labels for newcomers.
 
 ## Links
 
-- **GitHub:** https://github.com/dsl-lang/dsl-lang
-- **Docs:** https://github.com/dsl-lang/dsl-lang/tree/main/docs
-- **Examples:** https://github.com/dsl-lang/dsl-lang/tree/main/examples
+- **GitHub:** https://github.com/dsl-lang/dsl_lang
+- **Docs:** https://github.com/dsl-lang/dsl_lang/tree/main/docs
+- **Examples:** https://github.com/dsl-lang/dsl_lang/tree/main/examples
 - **Discord:** https://discord.gg/dsllang (launching soon)
-- **Discussions:** https://github.com/dsl-lang/dsl-lang/discussions
+- **Discussions:** https://github.com/dsl-lang/dsl_lang/discussions
 
 ---
 
@@ -489,7 +489,7 @@ Happy debugging! 🐛✨
 
 **Title:** DSL-Lang v2.0.0: A production-ready compiled language for data science with full debugging support
 
-**URL:** https://github.com/dsl-lang/dsl-lang/releases/tag/v2.0.0
+**URL:** https://github.com/dsl-lang/dsl_lang/releases/tag/v2.0.0
 
 **Text field:** (optional, 3,000 char max)
 
