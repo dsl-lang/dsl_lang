@@ -277,18 +277,28 @@ jobs:
 
             **Quickest (macOS/Linux):**
             ```bash
-            curl -fsSL https://raw.githubusercontent.com/samantsagar/dsl_language/main/install/install.sh | sh
+            curl -fsSL https://raw.githubusercontent.com/dsl-lang/dsl_lang/main/install/install.sh | sh
             ```
 
             **Windows:** Download the `*-windows-x64-setup.exe` installer below.
 
             **Package managers:**
-            - macOS: `brew tap samantsagar/tap && brew install dsl-lang`
+            - macOS: `brew tap dsl-lang/tap && brew install dsl-lang`
             - Windows: `winget install DSLLang.DSLLang`
             - Ubuntu/Debian: download the `.tar.gz` and copy to `/usr/local/bin`
 
             **Variants:**
-            - `dsl-lang-*` — base build: REPL, interpreter, formatter, linter, LSP, package manager (no LLVM required)
-            - `dsl-lang-full-*` — full build: same + `--compile` and `--emit-ir` (LLVM 18 statically linked)
+            - `dsl-lang-*` — base build: REPL, interpreter, formatter, linter, LSP, debugger, package manager (no LLVM required)
+            - `dsl-lang-full-*` — full build: same + `--compile` and `--emit-ir` (LLVM 21 statically linked)
 
             See `checksums.txt` for SHA256 hashes of all artifacts.
+
+            ## What's New in v2.0.0
+
+            ✨ **Full Debug Adapter Protocol (DAP) support** — Set breakpoints and debug in VS Code, Neovim, or any DAP-compliant IDE
+
+            📈 **Performance:** 10.6x faster than Python, 16.4x faster than JavaScript
+
+            📚 **Standard Library:** 24+ modules for tensor ops, stats, ML, signal processing, and more
+
+            Full release notes: See [RELEASE_NOTES_v2.0.0.md](https://github.com/dsl-lang/dsl-lang/blob/main/RELEASE_NOTES_v2.0.0.md)

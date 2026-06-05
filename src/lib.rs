@@ -1,7 +1,6 @@
 // DSL-Lang — A programming language for Data Science and Machine Learning
-// Copyright (C) 2026 Samant Sagar
-// SPDX-License-Identifier: AGPL-3.0-only
-// Commercial licenses available — see LICENSE-COMMERCIAL.md
+// Copyright (C) 2026 DSL-Lang Contributors
+// SPDX-License-Identifier: Apache-2.0
 
 // DSL-Lang public library interface
 // Exposes the compiler pipeline for use by dsl-jupyter and other tools.
