@@ -15,8 +15,8 @@ By participating in this project, you agree to uphold our [Code of Conduct](./CO
 ### 1. Fork & Clone
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/dsl_language.git
-cd dsl_language
+git clone https://github.com/YOUR_USERNAME/dsl_lang.git
+cd dsl_lang
 ```
 
 ### 2. Set Up Development Environment
@@ -44,7 +44,7 @@ cargo test --features llvm
 ### 3. Project Structure
 
 ```
-dsl_language/
+dsl_lang/
 ├── src/              # Compiler source code
 │   ├── lexer/        # Tokenizer
 │   ├── parser/       # Parser (AST generation)
@@ -294,7 +294,7 @@ Fixes #456
 ## Need Help?
 
 - **Ask in PR comments** — We'll help!
-- **Open a discussion** — https://github.com/samantsagar/dsl_language/discussions
+- **Open a discussion** — https://github.com/dsl-lang/dsl_lang/discussions
 - **Join Discord** — https://discord.gg/dsllang
 - **Email** — hello@dsl-lang.dev
 
