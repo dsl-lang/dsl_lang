@@ -18,9 +18,14 @@ research_paper/
 # These are for internal use only and should not be in the public repository
 others/
 
-# Internal planning & decision documents (Week 1 temporary)
+# Internal planning & decision documents
 GITHUB_ORG_RECOMMENDATION.md
 WEEK1_*.md
+WEEK2_*.md
+
+# Community management (Discord, moderation guides, templates)
+# Kept locally for internal community management
+docs/community/
 
 # Commercial license (not part of open-source release)
 LICENSE-COMMERCIAL.md

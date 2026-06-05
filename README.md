@@ -466,4 +466,4 @@ cargo test --features llvm        # full (955 tests across all modules)
 
 ## License
 
-Licensed under [Apache License 2.0](LICENSE-APACHE).
+Licensed under [Apache License 2.0](LICENSE).
