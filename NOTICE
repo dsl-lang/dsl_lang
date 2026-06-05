@@ -1,9 +1,9 @@
 DSL-Lang — A Programming Language for Data Science and Machine Learning
-Copyright (C) 2026 Samant Sagar
+Copyright (C) 2026 DSL-Lang Contributors
 
-This project is licensed under a permissive dual-license: MIT OR Apache-2.0.
+This project is licensed under the Apache License 2.0.
 
-See LICENSE-MIT and LICENSE-APACHE-2.0 for the full license texts.
+See LICENSE for the full license text.
 
-For commercial licensing arrangements or questions about compatibility,
-see LICENSE-COMMERCIAL.md or contact: samantsagar@[your-email-domain]
+For commercial licensing arrangements or questions,
+contact: samant.sagar97@gmail.com
