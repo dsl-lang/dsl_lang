@@ -9,7 +9,7 @@ edition = "2021"
 description = "A programming language for Data Science and Machine Learning"
 homepage = "https://github.com/dsl-lang/dsl-lang"
 repository = "https://github.com/dsl-lang/dsl-lang"
-license = "MIT OR Apache-2.0"
+license = "Apache-2.0"
 keywords = ["language", "compiler", "data-science", "machine-learning", "llvm"]
 categories = ["compilers", "science"]
 
