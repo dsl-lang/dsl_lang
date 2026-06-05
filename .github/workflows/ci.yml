@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, master, 'feature/**']
+    branches: [main, 'feature/**']
   pull_request:
-    branches: [main, master]
+    branches: [main]
 
 jobs:
   # ── Job 1: Base build (no LLVM) — fast, runs on all platforms ────────────

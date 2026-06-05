@@ -66,10 +66,10 @@ We're excited to announce **DSL-Lang v2.0.0**, our production-ready release with
 ### Install
 ```bash
 # macOS
-brew tap samantsagar/tap && brew install dsl-lang
+brew tap dsl-lang/tap && brew install dsl-lang
 
 # Linux
-curl -fsSL https://raw.githubusercontent.com/samantsagar/dsl_language/main/install/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/dsl-lang/dsl-lang/main/install/install.sh | sh
 
 # Windows
 winget install DSLLang.DSLLang
@@ -110,9 +110,9 @@ This release wouldn't be possible without:
 
 ## Join Us
 
-- 💬 **GitHub Discussions:** [Ask questions](https://github.com/samantsagar/dsl_language/discussions)
+- 💬 **GitHub Discussions:** [Ask questions](https://github.com/dsl-lang/dsl-lang/discussions)
 - 🐦 **Discord:** [Join the community](https://discord.gg/dsllang) (launching this week)
-- 🔗 **GitHub:** [samantsagar/dsl_language](https://github.com/samantsagar/dsl_language)
+- 🔗 **GitHub:** [dsl-lang/dsl-lang](https://github.com/dsl-lang/dsl-lang)
 
 Happy debugging! 🐛✨
 ```
@@ -134,7 +134,7 @@ All in VS Code, Neovim, or any editor that speaks DAP.
 
 10.6x faster than Python. 16.4x faster than JavaScript.
 
-🔗 github.com/samantsagar/dsl_language
+🔗 github.com/dsl-lang/dsl-lang
 ```
 
 **Post 2 (Thread):**
@@ -153,12 +153,12 @@ New features in v2.0.0:
 **Post 3 (Thread):**
 ```
 Getting started:
-brew tap samantsagar/tap
+brew tap dsl-lang/tap
 brew install dsl-lang
 
 Then open a .dsl file in VS Code, set breakpoints, and debug!
 
-Docs: github.com/samantsagar/dsl_language
+Docs: github.com/dsl-lang/dsl-lang
 Discord: discord.gg/dsllang 🚀
 ```
 
@@ -462,7 +462,7 @@ DSL-Lang is open-source. We're looking for:
 - **Tool builders** — IDE support, editor extensions, package managers
 - **Docs writers** — Improve guides, examples, API docs
 
-Start here: [CONTRIBUTING.md](https://github.com/samantsagar/dsl_language/blob/main/CONTRIBUTING.md)
+Start here: [CONTRIBUTING.md](https://github.com/dsl-lang/dsl-lang/blob/main/CONTRIBUTING.md)
 
 Good-first-issue labels for newcomers.
 
@@ -470,11 +470,11 @@ Good-first-issue labels for newcomers.
 
 ## Links
 
-- **GitHub:** https://github.com/samantsagar/dsl_language
-- **Docs:** https://github.com/samantsagar/dsl_language/tree/main/docs
-- **Examples:** https://github.com/samantsagar/dsl_language/tree/main/examples
+- **GitHub:** https://github.com/dsl-lang/dsl-lang
+- **Docs:** https://github.com/dsl-lang/dsl-lang/tree/main/docs
+- **Examples:** https://github.com/dsl-lang/dsl-lang/tree/main/examples
 - **Discord:** https://discord.gg/dsllang (launching soon)
-- **Discussions:** https://github.com/samantsagar/dsl_language/discussions
+- **Discussions:** https://github.com/dsl-lang/dsl-lang/discussions
 
 ---
 
@@ -489,7 +489,7 @@ Happy debugging! 🐛✨
 
 **Title:** DSL-Lang v2.0.0: A production-ready compiled language for data science with full debugging support
 
-**URL:** https://github.com/samantsagar/dsl_language/releases/tag/v2.0.0
+**URL:** https://github.com/dsl-lang/dsl-lang/releases/tag/v2.0.0
 
 **Text field:** (optional, 3,000 char max)
 
@@ -507,7 +507,7 @@ Key features:
 
 Works with VS Code, Neovim, and any DAP-compliant IDE.
 
-GitHub: github.com/samantsagar/dsl_language
+GitHub: github.com/dsl-lang/dsl-lang
 ```
 
 ---
@@ -551,7 +551,7 @@ GitHub: github.com/samantsagar/dsl_language
 - **Twitter:** 500+ impressions
 - **LinkedIn:** 100+ reactions + shares
 
-**Community health:**
+****Community health:**
 - **Help response time:** <24 hours
 - **Contributor interest:** 3-5 first-time contributors engaged
 - **Sentiment:** ≥90% positive feedback
