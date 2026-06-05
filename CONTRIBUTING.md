@@ -294,7 +294,7 @@ Fixes #456
 ## Need Help?
 
 - **Ask in PR comments** — We'll help!
-- **Open a discussion** — https://github.com/samantsagar/dsl_language/discussions
+- **Open a discussion** — https://github.com/dsl-lang/dsl_lang/discussions
 - **Join Discord** — https://discord.gg/dsllang
 - **Email** — hello@dsl-lang.dev
 
