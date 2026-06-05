@@ -7,6 +7,10 @@
 .vscode/
 .idea/
 
+# Internal documentation — developer context & instructions
+# Not part of the public repository (local only)
+CLAUDE.md
+
 # Research paper — local only, never commit
 research_paper/
 
