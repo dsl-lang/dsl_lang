@@ -400,6 +400,7 @@ fn main() {
         }
         Some("--version") | Some("-V") => {
             println!("dsl-lang {}", env!("CARGO_PKG_VERSION"));
+            std::process::exit(0);
         }
         Some("--help") | Some("-h") => {
             println!("DSL-Lang v{} — A language for Data Science & Machine Learning\n", env!("CARGO_PKG_VERSION"));
@@ -416,6 +417,7 @@ fn main() {
             println!("  dsl-lang --dap                   Start DAP debug server (stdio)");
             println!("  dsl-lang --version               Show version");
             println!("  dsl-lang --help                  Show this help");
+            std::process::exit(0);
         }
         Some(file) => {
             let file = file.to_string();
